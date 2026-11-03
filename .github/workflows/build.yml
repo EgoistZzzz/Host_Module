@@ -1,0 +1,42 @@
+name: Windows offline build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  csharp:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and test without hardware
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path tests/results/ci -Force | Out-Null
+          & ./BuildAll.ps1 -CsOnly -Test *>&1 | Tee-Object tests/results/ci/unit.txt
+      - name: Save offline test log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-offline-tests
+          path: tests/results/ci/unit.txt
+          if-no-files-found: error
+          retention-days: 14
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test and build DSLogic bridge without opening USB
+        shell: powershell
+        run: |
+          & ./BuildNative.ps1 -Test

@@ -1,0 +1,54 @@
+{
+  "source": "Independent Python struct.pack little-endian + zlib.crc32. Synthetic protocol fixture, not a hardware capture.",
+  "control_hz": 20000,
+  "frames": 7,
+  "samples": 162,
+  "fast_samples": 96,
+  "medium_samples": 64,
+  "slow_samples": 2,
+  "fields": "value=base + sample_index_in_block*0.25 + channel_index",
+  "blocks": [
+    {
+      "magic": "PCUR",
+      "first": 0,
+      "bytes": 400,
+      "base": -5
+    },
+    {
+      "magic": "PCMD",
+      "first": 1,
+      "bytes": 656,
+      "base": 100
+    },
+    {
+      "magic": "PCUR",
+      "first": 32,
+      "bytes": 784,
+      "base": -10
+    },
+    {
+      "magic": "PCSL",
+      "first": 199,
+      "bytes": 28,
+      "base": 48
+    },
+    {
+      "magic": "PCMD",
+      "first": 65,
+      "bytes": 656,
+      "base": 200
+    },
+    {
+      "magic": "PCUR",
+      "first": 64,
+      "bytes": 784,
+      "base": -15
+    },
+    {
+      "magic": "PCSL",
+      "first": 399,
+      "bytes": 28,
+      "base": 49
+    }
+  ]
+}

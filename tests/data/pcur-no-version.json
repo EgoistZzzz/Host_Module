@@ -1,0 +1,44 @@
+[
+  {
+    "channels": 1,
+    "groups": 32,
+    "first": 0,
+    "bytes": 143
+  },
+  {
+    "channels": 2,
+    "groups": 32,
+    "first": 32,
+    "bytes": 271
+  },
+  {
+    "channels": 3,
+    "groups": 32,
+    "first": 64,
+    "bytes": 399
+  },
+  {
+    "channels": 4,
+    "groups": 32,
+    "first": 96,
+    "bytes": 527
+  },
+  {
+    "channels": 9,
+    "groups": 32,
+    "first": 128,
+    "bytes": 1167
+  },
+  {
+    "channels": 12,
+    "groups": 32,
+    "first": 160,
+    "bytes": 1551
+  },
+  {
+    "channels": 64,
+    "groups": 256,
+    "first": 192,
+    "bytes": 65551
+  }
+]

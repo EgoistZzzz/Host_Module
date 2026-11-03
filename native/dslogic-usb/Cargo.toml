@@ -1,0 +1,8 @@
+[package]
+name = "dsview-cap-rs"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+nusb = { version = "0.2.3", features = ["tokio"] }
+tokio = { version = "1.52.3", features = ["full"] }

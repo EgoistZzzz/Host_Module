@@ -1,0 +1,45 @@
+{
+  "source": "Independent Python struct.pack + zlib; synthetic, not hardware capture. Field assignments verified against actual debug.c, including the externally extracted debug_fill_sample helper.",
+  "firmware_sha256": "294ebae1e12d0cc1df3f2ffc064c5cfbc58622d32528edef1145af403c71e45e",
+  "first_indices": [
+    0,
+    32
+  ],
+  "count": 32,
+  "version": 4,
+  "channels": 9,
+  "block_bytes": 1168,
+  "fields": [
+    "Motor.I_v_filter",
+    "Motor.I_w_filter",
+    "Motor.v_bus_filter",
+    "ADC_Sample_Data.Temperature",
+    "ADC_Sample_Data.Temp_MOS",
+    "Motor.E_theta",
+    "Motor.M_theta",
+    "Motor.M_Pos_theta",
+    "(float)TIMER_CNT(TIMER1)"
+  ],
+  "sample0": [
+    -1.25,
+    0.5,
+    48.0,
+    25.5,
+    35.25,
+    350.0,
+    10.0,
+    200.0,
+    1000
+  ],
+  "sample63": [
+    2.6875,
+    -1.46875,
+    55.875,
+    29.4375,
+    37.21875,
+    21.5,
+    25.75,
+    207.875,
+    1063
+  ]
+}

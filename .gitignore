@@ -1,0 +1,42 @@
+# Generated binaries and build trees
+*.exe
+*.dll
+*.pdb
+*.obj
+*.ilk
+*.lib
+*.exp
+**/bin/
+**/obj/
+/native/target/
+/dist/
+/.vs/
+*.user
+*.suo
+
+# Local capture, settings, validation and preserved development history
+/logs/
+/records/
+/config/
+/archive/
+/tests/results/
+/tests/logs/
+/backup/
+/backups/
+*.partial
+*.tmp
+*.bak
+
+# Historical standalone-Host documentation and generated package manifest
+/HANDOFF.md
+/docs/USART/
+/SOURCE-MANIFEST.json
+
+# Local credentials and editor caches
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

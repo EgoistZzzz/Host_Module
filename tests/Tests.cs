@@ -1,0 +1,871 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using MotorHost;
+
+public static class HostTests
+{
+    static int passed;
+    static void Assert(bool condition, string message) { if (!condition) throw new Exception(message); }
+    static void Equal<T>(T actual, T expected) { Assert(EqualityComparer<T>.Default.Equals(actual, expected), "Expected " + expected + ", got " + actual); }
+    static void Reject(Action action) { bool rejected = false; try { action(); } catch (ArgumentException) { rejected = true; } Assert(rejected, "Invalid input accepted"); }
+    static MotionCommand Speed(float speed, double duration) { return new MotionCommand(1, MotionMode.Speed, speed, 1, 1, duration); }
+    static void Test(string name, Action test) { test(); passed++; Console.WriteLine("PASS " + name); }
+
+    sealed class Harness : IDisposable
+    {
+        public readonly MotorSession Session = new MotorSession();
+        public readonly SimulatedTransport Device = new SimulatedTransport { RecordTrace = true };
+        public double Now;
+        public Harness() : this(CanConnectionSettings.Default) { }
+        public Harness(CanConnectionSettings settings) { Device = new SimulatedTransport(settings.Profile) { RecordTrace = true }; Session.Connect(Device, 1, 0, settings); Advance(200); Equal(Session.State, SessionState.Idle); }
+        public void Advance(double milliseconds)
+        { double end = Now + milliseconds; while (Now < end) { Now = Math.Min(end, Now + 2); Session.Tick(Now); } }
+        public void Run() { Session.Start(Speed(1, 0), Now); Advance(80); Equal(Session.State, SessionState.Running); }
+        public int Enables { get { return Device.TestTrace.FindAll(delegate(string s) { return s == "d00121001"; }).Count; } }
+        public int Motions { get { return Device.TestTrace.FindAll(delegate(string s) { return s.StartsWith("d001913") || s.StartsWith("d001A12") || s.StartsWith("d001614"); }).Count; } }
+        public void Dispose() { Session.Dispose(); }
+    }
+
+    public static int Main()
+    {
+        try
+        {
+            Test("golden speed +1 rpm / 1 A, matches recorded bench frame", delegate {
+                Equal(Speed(1, 5).Frame(0).ToSlcan(), "d0019133F8000003F800000000000");
+            });
+            Test("golden negative speed and sequence", delegate {
+                Equal(new MotionCommand(1, MotionMode.Speed, -1, 1, .5f, 5).Frame(7).ToSlcan(), "d001913BF8000003F000000070000");
+            });
+            Test("golden position 90 degrees, 1 rpm, 1 A", delegate {
+                Equal(new MotionCommand(1, MotionMode.Position, 90, 1, 1, 5).Frame(0).ToSlcan(), "d001A1242B400003F8000003F800000000000");
+            });
+            Test("enable/stop/discovery golden frames", delegate {
+                Equal(Protocol.Enable(1, true).ToSlcan(), "d00121001");
+                Equal(Protocol.Enable(1, false).ToSlcan(), "d00121000");
+                Equal(Protocol.QueryId().ToSlcan(), "d00080000000000000000");
+            });
+            Test("reject nonfinite and out-of-range physical inputs", delegate {
+                Reject(delegate { Speed(float.NaN, 5); }); Reject(delegate { Speed(float.PositiveInfinity, 5); });
+                Reject(delegate { Speed(101, 5); }); Reject(delegate { Speed(1, double.NaN); });
+                Reject(delegate { new MotionCommand(0, MotionMode.Speed, 1, 1, 1, 5); });
+                Reject(delegate { new MotionCommand(256, MotionMode.Speed, 1, 1, 1, 5); });
+                Reject(delegate { new MotionCommand(1, MotionMode.Position, 361, 1, 1, 5); });
+                Reject(delegate { new MotionCommand(1, MotionMode.Position, 0, 0, 1, 5); });
+                Reject(delegate { new MotionCommand(1, MotionMode.Speed, 1, 1, 0, 5); });
+                Reject(delegate { new MotionCommand(1, MotionMode.Speed, 1, 1, 151, 5); });
+            });
+            Test("FD physical lengths and classic limits", delegate {
+                Equal(Protocol.LengthToDlc(12), 9); Equal(Protocol.LengthToDlc(16), 10);
+                Reject(delegate { new CanFrame(1, new byte[10], true, false); });
+                Reject(delegate { new CanFrame(1, new byte[14], true, false); });
+                Reject(delegate { new CanFrame(1, new byte[12], false, false); });
+                Reject(delegate { new CanFrame(1, new byte[2], false, true); });
+            });
+            Test("status decode signed Iq, units, mode and fault bits", delegate {
+                CanFrame frame; Assert(Protocol.TryParse("d001A804200C12000003F800000FFCE4C4D60", out frame), "status parse");
+                Feedback f = Feedback.Decode(frame); Equal(f.Position, -10f); Equal(f.Speed, 1f); Equal(f.Iq, -.5f);
+                Equal(f.Mode, 4); Equal(f.Errors, 0x200); Equal(f.MotorTemperature, 26); Equal(f.MosTemperature, 27);
+                Equal(f.ProtocolVoltage, 48f); Assert(f.ErrorText.Contains("欠压"), "fault mapping");
+            });
+            Test("parser rejects truncated/extra/invalid/extended frames", delegate {
+                CanFrame f;
+                Assert(!Protocol.TryParse("d001913", out f), "short accepted");
+                Assert(!Protocol.TryParse("d0012900Z", out f), "invalid hex accepted");
+                Assert(!Protocol.TryParse("d001290 0", out f), "whitespace accepted");
+                Assert(!Protocol.TryParse("t001A00000000000000000000000000000000", out f), "classic FD accepted");
+                Assert(!Protocol.TryParse("D0000000129000", out f), "extended accepted");
+                Assert(!Protocol.TryParse("d80029000", out f), "invalid ID accepted");
+                Assert(Protocol.TryParse("d00129000abcd", out f), "timestamp rejected");
+                Assert(!Protocol.TryParse("d00129000abcg", out f), "invalid timestamp accepted");
+            });
+            Test("fragmented CR framing, bell and overflow recovery", delegate {
+                var parser = new SlcanFramer(); var lines = new List<string>(parser.Feed("d0012")); Equal(lines.Count, 0);
+                lines.AddRange(parser.Feed("9000\r\n\r\a")); Equal(lines.Count, 3); Equal(lines[0], "d00129000"); Equal(lines[2], "\a");
+                lines = new List<string>(parser.Feed(new string('x', 1200) + "\rd00129000\r")); Equal(lines.Count, 1); Equal(lines[0], "d00129000");
+            });
+            Test("one enable only, preflight before enable, periodic motion", delegate {
+                using (var h = new Harness()) { h.Run(); h.Advance(200); Equal(h.Enables, 1); Assert(h.Motions >= 8, "not periodic");
+                    int stop = h.Device.TestTrace.IndexOf("d00121000"), enable = h.Device.TestTrace.IndexOf("d00121001");
+                    Assert(stop >= 0 && enable > stop + 1, "wrong order"); }
+            });
+            Test("stop cancels every future motion and repeats disable", delegate {
+                using (var h = new Harness()) { h.Run(); int motions = h.Motions; h.Session.Stop(1, "test", h.Now, false); h.Advance(600);
+                    Equal(h.Session.State, SessionState.Idle); Equal(h.Motions, motions); Equal(h.Enables, 1);
+                    int n = h.Device.TestTrace.Count; Equal(h.Device.TestTrace[n - 1], "d00121000"); Equal(h.Device.TestTrace[n - 2], "d00121000"); Equal(h.Device.TestTrace[n - 3], "d00121000"); }
+            });
+            Test("missing stop acknowledgement prevents enable", delegate {
+                using (var h = new Harness()) { h.Device.DropStopAck = true; h.Session.Start(Speed(1, 5), h.Now); h.Advance(1200); Equal(h.Enables, 0); Equal(h.Motions, 0); }
+            });
+            Test("missing preflight status prevents enable", delegate {
+                using (var h = new Harness()) { h.Device.DropStatus = true; h.Session.Start(Speed(1, 5), h.Now); h.Advance(1200); Equal(h.Enables, 0); Equal(h.Motions, 1); }
+            });
+            Test("faulted preflight prevents enable", delegate {
+                using (var h = new Harness()) { h.Device.FaultCode = 0x200; h.Session.Start(Speed(1, 5), h.Now); h.Advance(250); Equal(h.Enables, 0); Equal(h.Session.State, SessionState.Idle); }
+            });
+            Test("missing enable acknowledgement cancels start without retry", delegate {
+                using (var h = new Harness()) { h.Device.DropEnableAck = true; h.Session.Start(Speed(1, 5), h.Now); h.Advance(300); Equal(h.Enables, 1); Equal(h.Motions, 1); Equal(h.Session.State, SessionState.Idle); }
+            });
+            Test("lost feedback stops an active run", delegate {
+                using (var h = new Harness()) { h.Run(); h.Device.DropStatus = true; h.Advance(220); Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 1); }
+            });
+            Test("late worker never resumes a stale motion stream", delegate {
+                using (var h = new Harness()) { h.Run(); int motions = h.Motions; h.Now += 90; h.Session.Tick(h.Now); Equal(h.Session.State, SessionState.Stopping); Equal(h.Motions, motions); }
+            });
+            Test("fault during run stops and latches host idle", delegate {
+                using (var h = new Harness()) { h.Run(); h.Device.FaultCode = 0x20; h.Advance(200); Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 1); }
+            });
+            Test("apply target does not reenable or extend duration", delegate {
+                using (var h = new Harness()) { h.Session.Start(Speed(1, .2), h.Now); h.Advance(80); h.Session.Apply(Speed(-1, 100));
+                    h.Advance(300); Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 1);
+                    Assert(h.Device.TestTrace.Exists(delegate(string s) { return s.StartsWith("d001913BF800000"); }), "update not sent"); }
+            });
+            Test("position mode end-to-end in simulator", delegate {
+                using (var h = new Harness()) { h.Session.Start(new MotionCommand(1, MotionMode.Position, -18, 1, 1, 1), h.Now); h.Advance(500);
+                    Equal(h.Session.State, SessionState.Running); Equal(h.Session.LastFeedback.Mode, 3);
+                    Assert(h.Session.LastFeedback.Position > -20, "position did not progress"); }
+            });
+            Test("disconnect during enable cannot start motion later", delegate {
+                using (var h = new Harness()) { h.Session.Start(Speed(1, 5), h.Now); h.Advance(24);
+                    Equal(h.Session.State, SessionState.Enabling); int motions = h.Motions;
+                    h.Session.Stop(1, "disconnect", h.Now, true); h.Advance(300);
+                    Equal(h.Session.State, SessionState.Disconnected); Equal(h.Enables, 1); Equal(h.Motions, motions); }
+            });
+            Test("serial failure closes connection and never retries enable", delegate {
+                using (var h = new Harness()) { h.Run(); h.Device.FailWrites = true; h.Advance(50); Equal(h.Session.State, SessionState.Disconnected); Equal(h.Enables, 1); }
+            });
+            Test("golden current -0.5 A and sequence; six physical bytes", delegate {
+                Equal(new MotionCommand(1, MotionMode.Current, -.5f, 1, 1, 5, 100).Frame(7).ToSlcan(), "d001614BF00000007");
+                Reject(delegate { new MotionCommand(1, MotionMode.Current, -151, 1, 1, 5); });
+                Reject(delegate { new MotionCommand(1, MotionMode.Current, float.NaN, 1, 1, 5); });
+                using (var h = new Harness()) {
+                    h.Session.Start(new MotionCommand(1, MotionMode.Current, -.5f, 1, 1, 1, 100), h.Now); h.Advance(140);
+                    Equal(h.Session.State, SessionState.Running); Equal(h.Session.LastFeedback.Mode, 5); Equal(h.Session.LastFeedback.Iq, -.5f); Equal(h.Enables, 1);
+                    h.Session.Stop(1, "stop current", h.Now, false); int motions = h.Motions; h.Advance(200); Equal(h.Motions, motions);
+                }
+            });
+            Test("all selectable rates schedule by their actual period", delegate {
+                foreach (int hz in new int[] { 20, 25, 50, 100, 200 }) using (var h = new Harness()) {
+                    var cmd = new MotionCommand(1, MotionMode.Speed, 1, 1, 1, 0, hz);
+                    Equal(cmd.PeriodMs, 1000.0 / hz); h.Session.Start(cmd, h.Now); h.Advance(80);
+                    Equal(h.Session.State, SessionState.Running); int before = h.Motions;
+                    for (int tick = 0; tick < 300; tick++) { h.Now++; h.Session.Tick(h.Now); }
+                    int actual = h.Motions - before;
+                    Assert(Math.Abs(actual - 300.0 * hz / 1000) <= 1, "wrong rate " + hz + ": " + actual);
+                    Equal(h.Session.State, SessionState.Running);
+                }
+                Reject(delegate { new MotionCommand(1, MotionMode.Speed, 1, 1, 1, 5, 10); });
+                Reject(delegate { new MotionCommand(1, MotionMode.Speed, 1, 1, 1, 5, 1000); });
+            });
+            Test("frequency change during active motion is rejected", delegate {
+                using (var h = new Harness()) { h.Run(); bool rejected = false;
+                    try { h.Session.Apply(new MotionCommand(1, MotionMode.Speed, 1, 1, 1, 5, 100)); } catch (InvalidOperationException) { rejected = true; }
+                    Assert(rejected, "rate changed during run"); Equal(h.Session.Active.FrequencyHz, 50); }
+            });
+            Test("human-readable preview and trace contain prefixed CAN bytes, no SLCAN", delegate {
+                string description = Speed(1, 5).Frame(0).Description;
+                Assert(description.Contains("CAN ID=0x001"), "missing ID prefix");
+                Assert(description.Contains("0x13 0x3F 0x80 0x00 0x00"), "missing byte prefixes");
+                using (var h = new Harness()) { var lines = new List<string>(); h.Session.Trace += lines.Add; h.Run();
+                    Assert(lines.Exists(delegate(string s) { return s.StartsWith("TX CAN ID=0x001") && s.Contains("数据: 0x13"); }), "missing CAN trace");
+                    foreach (string line in lines) { Assert(!line.Contains("d001") && !line.Contains("\\r"), "raw serial text leaked"); }
+                }
+                Equal(new CanFrame(1, new byte[0], true, false).ToSlcan(), "d0010");
+            });
+            Test("joint setting golden commands and unsupported preview commands", delegate {
+                Equal(new SettingCommand(SettingKind.QueryMcuId, 1, 2).Frame().ToSlcan(), "d001105");
+                Equal(new SettingCommand(SettingKind.ChangeId, 1, 2).Frame().ToSlcan(), "d0013020102");
+                Equal(new SettingCommand(SettingKind.SetZero, 1, 2).Frame().ToSlcan(), "d001103");
+                Equal(new SettingCommand(SettingKind.ResetId, 1, 2).Frame().ToSlcan(), "d000801D5A3F1E8C2B734");
+                Equal(new SettingCommand(SettingKind.FanOn, 1, 2).Frame().ToSlcan(), "d00120401");
+                Equal(new SettingCommand(SettingKind.FanOff, 1, 2).Frame().ToSlcan(), "d00120400");
+                Equal(new SettingCommand(SettingKind.QueryVersion, 1, 2).Frame().ToSlcan(), "d401101");
+                Reject(delegate { new SettingCommand(SettingKind.ChangeId, 1, 1); });
+                Reject(delegate { new SettingCommand(SettingKind.ChangeId, 1, 256); });
+            });
+            Test("MCUID query decodes only 96 bits and never enables or stops", delegate {
+                using (var h = new Harness()) { SettingResult result = null; h.Session.SettingReceived += delegate(SettingResult r) { result = r; };
+                    h.Session.ExecuteSetting(new SettingCommand(SettingKind.QueryMcuId, 1, 2), h.Now); h.Advance(20);
+                    Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 0); Equal(h.Motions, 0);
+                    Assert(result != null && result.Success && result.Text.EndsWith("0x0A 0x0B 0x0C"), "UID padding decoded");
+                    Assert(!h.Device.TestTrace.Contains("d00121000"), "read-only query sent stop"); }
+            });
+            Test("broadcast ID query collects multiple responses without changing target", delegate {
+                using (var h = new Harness()) { var ids = new List<int>(); h.Session.IdReceived += ids.Add;
+                    h.Session.ExecuteSetting(new SettingCommand(SettingKind.QueryId, 1, 2), h.Now);
+                    h.Device.Inject(new CanFrame(0, new byte[] { 0x80, 9 }, true, false)); h.Advance(20);
+                    Assert(ids.Contains(1) && ids.Contains(9), "lost broadcast reply"); Equal(h.Session.State, SessionState.Servicing);
+                    h.Advance(1000); Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 0); }
+            });
+            Test("ID change is sent once after acknowledged stop; new-ID acknowledgement accepted", delegate {
+                using (var h = new Harness()) { SettingResult result = null; h.Session.SettingReceived += delegate(SettingResult r) { result = r; };
+                    h.Session.ExecuteSetting(new SettingCommand(SettingKind.ChangeId, 1, 2), h.Now);
+                    Assert(!h.Device.TestTrace.Contains("d0013020102"), "write before stop confirmation"); h.Advance(80);
+                    Equal(h.Session.State, SessionState.Idle); Assert(result != null && result.NewId == 2 && result.Success, "new ID not accepted");
+                    Equal(h.Device.TestTrace.FindAll(delegate(string s) { return s == "d0013020102"; }).Count, 1); Equal(h.Enables, 0);
+                    h.Session.Start(new MotionCommand(2, MotionMode.Speed, 1, 1, 1, 5), h.Now); h.Advance(80); Equal(h.Session.State, SessionState.Running); }
+            });
+            Test("missing stop ACK prevents Flash setting", delegate {
+                using (var h = new Harness()) { h.Device.DropStopAck = true;
+                    h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2), h.Now); h.Advance(1100);
+                    Equal(h.Session.State, SessionState.Idle); Assert(!h.Device.TestTrace.Contains("d001103"), "zero written without stop ACK"); Equal(h.Enables, 0); }
+            });
+            Test("zero response preserves failure flag and stored float", delegate {
+                using (var h = new Harness()) { SettingResult result = null; h.Session.SettingReceived += delegate(SettingResult r) { result = r; };
+                    h.Device.DropSettingAck = true; h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2), h.Now); h.Advance(30);
+                    h.Device.Inject(new CanFrame(1, new byte[] { 0x83, 0, 0x41, 0x48, 0, 0 }, true, false)); h.Advance(10);
+                    Assert(result != null && !result.Success && result.Text.Contains("12.5"), "zero failure hidden"); Equal(h.Session.State, SessionState.Idle); }
+            });
+            Test("wrong-ID, wrong-length and mismatched setting replies do not complete transaction", delegate {
+                using (var h = new Harness()) { int results = 0; h.Session.SettingReceived += delegate { results++; }; h.Device.DropSettingAck = true;
+                    h.Session.ExecuteSetting(new SettingCommand(SettingKind.ChangeId, 1, 2), h.Now); h.Advance(30);
+                    h.Device.Inject(new CanFrame(1, new byte[] { 0x82, 1, 2 }, true, false));
+                    h.Device.Inject(new CanFrame(2, new byte[] { 0x82, 3, 2 }, true, false));
+                    h.Device.Inject(new CanFrame(2, new byte[] { 0x82, 1 }, true, false)); h.Advance(20);
+                    Equal(results, 0); Equal(h.Session.State, SessionState.Servicing);
+                    h.Advance(1100); Equal(h.Session.State, SessionState.Idle);
+                    Equal(h.Device.TestTrace.FindAll(delegate(string s) { return s == "d0013020102"; }).Count, 1); }
+            });
+            Test("unsupported settings rejected before bus write", delegate {
+                using (var h = new Harness()) foreach (SettingKind kind in new SettingKind[] { SettingKind.ResetId, SettingKind.FanOn, SettingKind.FanOff, SettingKind.QueryVersion }) {
+                    int count = h.Device.TestTrace.Count; bool blocked = false;
+                    try { h.Session.ExecuteSetting(new SettingCommand(kind, 1, 2), h.Now); } catch (InvalidOperationException) { blocked = true; }
+                    Assert(blocked, "unsupported command sent"); Equal(h.Device.TestTrace.Count, count); Equal(h.Session.State, SessionState.Idle); }
+            });
+            Test("settings cannot interrupt an active run; stop cancels waiting Flash request", delegate {
+                using (var h = new Harness()) { h.Run(); bool blocked = false;
+                    try { h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2), h.Now); } catch (InvalidOperationException) { blocked = true; }
+                    Assert(blocked, "setting accepted while running"); }
+                using (var h = new Harness()) { h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2), h.Now);
+                    h.Session.Stop(1, "cancel", h.Now, false); h.Advance(200);
+                    Assert(!h.Device.TestTrace.Contains("d001103"), "cancelled setting sent later"); Equal(h.Session.State, SessionState.Idle); }
+            });
+            Test("test-frame selectors match protocol 5.2", delegate {
+                for (int i = 0; i <= 4; i++) Equal(ReplyText.SelectTestFrame(1, i).ToSlcan(), "d0012200" + i);
+                Reject(delegate { ReplyText.SelectTestFrame(1, 5); }); Reject(delegate { ReplyText.SelectTestFrame(0, 1); });
+            });
+            Test("test frames decode signed scaled integers, floats, sequence and raw gain", delegate {
+                string a1 = ReplyText.Describe(ReplyText.TestExample(1, 1)); Assert(a1.Contains("-10 / -20") && a1.Contains("0.25") && a1.Contains("前馈力矩: -1"), "A1 decode");
+                string a2 = ReplyText.Describe(ReplyText.TestExample(1, 2)); Assert(a2.Contains("-0.5 A") && a2.Contains("-0.25 A") && a2.Contains("26.5 / 27.5") && a2.Contains("0x07"), "A2 decode");
+                string a3 = ReplyText.Describe(ReplyText.TestExample(1, 3)); Assert(a3.Contains("12.5") && a3.Contains("192.5"), "A3 decode");
+                string a4 = ReplyText.Describe(ReplyText.TestExample(1, 4)); Assert(a4.Contains("25") && a4.Contains("4660"), "A4 gain scaling guessed");
+                Equal(ReplyText.Describe(new CanFrame(1, new byte[] { 0xA2, 0 }, true, false)), "");
+                Equal(ReplyText.Describe(new CanFrame(1, new byte[] { 0xA4, 25 }, true, false)), "");
+            });
+            Test("test frames cannot substitute default status or keep motion alive", delegate {
+                using (var h = new Harness()) { h.Run(); h.Device.DropStatus = true; int received = 0;
+                    h.Session.TestFrameReceived += delegate { received++; };
+                    for (int i = 0; i < 6; i++) { h.Device.Inject(ReplyText.TestExample(1, 2)); h.Advance(20); }
+                    Assert(received > 0, "test frames not surfaced"); h.Advance(200); Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 1); }
+            });
+            Test("position updates 20 to 15 to 10 to 30 reach new targets without reenable", delegate {
+                using (var h = new Harness()) {
+                    h.Session.Start(new MotionCommand(1, MotionMode.Position, 20, 100, 1, 0), h.Now); h.Advance(250);
+                    Equal(h.Session.State, SessionState.Running); Equal(h.Session.LastMotionSent.Target, 20f);
+                    foreach (float target in new float[] { 15, 10, 30 }) {
+                        h.Session.Apply(new MotionCommand(1, MotionMode.Position, target, 10, 1, 0)); h.Advance(450);
+                        Equal(h.Session.State, SessionState.Running); Equal(h.Session.LastMotionSent.Target, target);
+                        Assert(Math.Abs(h.Session.LastFeedback.Position - target) < .01f, "position target not followed: " + target);
+                        Equal(h.Enables, 1);
+                    }
+                }
+            });
+            Test("position apply changes full reference snapshot on next actual send", delegate {
+                using (var h = new Harness()) {
+                    h.Session.Start(new MotionCommand(1, MotionMode.Position, 20, 1, 1, 0), h.Now); h.Advance(80);
+                    var previous = h.Session.LastMotionSent;
+                    var edited = new MotionCommand(1, MotionMode.Position, -30, 2, .5f, 0);
+                    h.Session.Apply(edited); Assert(object.ReferenceEquals(h.Session.LastMotionSent, previous), "UI acceptance presented as sent");
+                    h.Advance(30); Equal(h.Session.LastMotionSent.Target, -30f); Equal(h.Session.LastMotionSent.SpeedLimit, 2f); Equal(h.Session.LastMotionSent.CurrentLimit, .5f);
+                    string last = h.Device.TestTrace.FindLast(delegate(string s) { return s.StartsWith("d001A12"); }); CanFrame frame;
+                    Assert(Protocol.TryParse(last, out frame), "last position frame invalid");
+                    Equal(Protocol.ReadFloat(frame.Data, 1), -30f); Equal(Protocol.ReadFloat(frame.Data, 5), 2f); Equal(Protocol.ReadFloat(frame.Data, 9), .5f); Equal(h.Enables, 1);
+                }
+            });
+            Test("failed write never confirms a reference as sent", delegate {
+                using (var h = new Harness()) { h.Run(); var previous = h.Session.LastMotionSent; h.Device.FailWrites = true;
+                    h.Session.Apply(Speed(2, 0)); h.Advance(40); Equal(h.Session.State, SessionState.Disconnected);
+                    Assert(object.ReferenceEquals(h.Session.LastMotionSent, previous), "failed reference confirmed"); }
+            });
+            Test("current reference can change sign while running", delegate {
+                using (var h = new Harness()) { h.Session.Start(new MotionCommand(1, MotionMode.Current, -.5f, 1, 1, 0), h.Now); h.Advance(80);
+                    h.Session.Apply(new MotionCommand(1, MotionMode.Current, .25f, 1, 1, 0)); h.Advance(100);
+                    Equal(h.Session.LastMotionSent.Target, .25f); Equal(h.Session.LastFeedback.Iq, .25f); Equal(h.Enables, 1); }
+            });
+            Test("reference identity includes position limits but ignores duration and unused fields", delegate {
+                var p = new MotionCommand(1, MotionMode.Position, 20, 1, 1, 5);
+                Assert(p.SameReferences(new MotionCommand(1, MotionMode.Position, 20, 1, 1, 100)), "duration considered reference");
+                Assert(!p.SameReferences(new MotionCommand(1, MotionMode.Position, 20, 2, 1, 5)), "speed limit change lost");
+                Assert(!p.SameReferences(new MotionCommand(1, MotionMode.Position, 20, 1, .5f, 5)), "current limit change lost");
+                Assert(!p.SameReferences(new MotionCommand(2, MotionMode.Position, 20, 1, 1, 5)), "ID change lost");
+                Assert(!p.SameReferences(new MotionCommand(1, MotionMode.Speed, 20, 1, 1, 5)), "mode change lost");
+                Assert(new MotionCommand(1, MotionMode.Current, .5f, 1, 1, 5).SameReferences(new MotionCommand(1, MotionMode.Current, .5f, 2, 2, 5)), "unused current-mode fields compared");
+            });
+            Test("rapid repeated applies use latest snapshot, preserve run deadline and one enable", delegate {
+                using (var h = new Harness()) { h.Session.Start(new MotionCommand(1, MotionMode.Position, 20, 1, 1, .3), h.Now); h.Advance(80);
+                    for (int i = 0; i < 100; i++) h.Session.Apply(new MotionCommand(1, MotionMode.Position, i, 1, 1, 100));
+                    h.Advance(30); Equal(h.Session.LastMotionSent.Target, 99f); h.Advance(400);
+                    Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 1); }
+            });
+            Test("curve samples preserve feedback units and receive-time spacing in a UI batch", delegate {
+                var h = new FeedbackHistory(); var f = new Feedback { Mode = 3, Position = 721.25f, Speed = -2.5f, Iq = -.75f };
+                Assert(h.Add(100, f), "sample rejected"); f.Position = 722; h.Add(100.02, f); h.Add(100.04, f);
+                Equal(h.At(0).Position, 721.25f); Equal(h.At(0).Speed, -2.5f); Equal(h.At(0).Iq, -.75f);
+                Assert(Math.Abs(h.At(1).Seconds - .02) < .000001 && Math.Abs(h.At(2).Seconds - .04) < .000001, "timestamps collapsed to repaint time");
+            });
+            Test("curves reject stop-enable markers, nonfinite feedback and backward time", delegate {
+                var h = new FeedbackHistory(); var f = new Feedback { Mode = 4, Speed = 1 };
+                h.Add(10, f); Assert(!h.Add(9, f), "backward time accepted");
+                Assert(!h.Add(double.NaN, f) && !h.Add(double.PositiveInfinity, f) && !h.Add(-1, f), "invalid time accepted");
+                f.Mode = 0; Assert(!h.Add(11, f), "stop marker plotted as zero"); f.Mode = 1; Assert(!h.Add(11, f), "enable marker plotted");
+                f.Mode = 4; f.Position = float.NaN; Assert(!h.Add(11, f), "nonfinite angle accepted"); f.Position = 0; f.Iq = float.PositiveInfinity;
+                Assert(!h.Add(11, f) && !h.Add(11, null), "invalid feedback accepted"); Equal(h.Count, 1);
+            });
+            Test("curve ring remains bounded and ordered after capacity overflow", delegate {
+                var h = new FeedbackHistory(); var f = new Feedback { Mode = 4 };
+                for (int i = 0; i < FeedbackHistory.Capacity + 10; i++) { f.Speed = i; h.Add(i * .001, f); }
+                Equal(h.Count, FeedbackHistory.Capacity); Equal(h.At(0).Speed, 10f); Equal(h.At(h.Count - 1).Speed, 24009f);
+                Assert(h.At(h.Count - 1).Seconds > h.At(0).Seconds, "ring order reversed");
+            });
+            Test("curve retention removes old samples without resetting elapsed time", delegate {
+                var h = new FeedbackHistory(); var f = new Feedback { Mode = 3, Position = -20 };
+                h.Add(1000, f); h.Add(1119, f); h.Add(1121, f); Equal(h.Count, 2); Equal(h.At(0).Seconds, 119d); Equal(h.LatestSeconds, 121d);
+                h.Add(1300, f); Equal(h.Count, 1); Equal(h.LatestSeconds, 300d);
+            });
+            Test("curve window snapshots are stable while acquisition continues; clear resets origin", delegate {
+                var h = new FeedbackHistory(); var f = new Feedback { Mode = 5 };
+                h.Add(20, f); f.Iq = -1; h.Add(25, f); f.Iq = .5f; h.Add(30, f);
+                FeedbackSample[] frozen = h.Snapshot(4, 10); Equal(frozen.Length, 2);
+                f.Iq = 2; h.Add(35, f); Equal(frozen.Length, 2); Equal(frozen[1].Iq, .5f);
+                h.Clear(); Equal(h.Count, 0); Equal(h.LatestSeconds, 0d); h.Add(500, f); Equal(h.At(0).Seconds, 0d);
+            });
+            Test("curve CSV retains signed feedback and uses invariant decimals", delegate {
+                CultureInfo previous = System.Threading.Thread.CurrentThread.CurrentCulture;
+                try {
+                    System.Threading.Thread.CurrentThread.CurrentCulture = new CultureInfo("fr-FR");
+                    var h = new FeedbackHistory(); h.Add(0, new Feedback { Mode = 3, Position = -365.5f, Speed = 1.25f, Iq = -.5f });
+                    var writer = new StringWriter(); h.WriteCsv(writer); string csv = writer.ToString();
+                    Assert(csv.Contains("elapsed_s,firmware_mode,output_angle_deg,output_speed_rpm,iq_A"), "CSV units missing");
+                    Assert(csv.Contains("0.000000,3,-365.5,1.25,-0.5"), "CSV values or delimiters changed by locale");
+                } finally { System.Threading.Thread.CurrentThread.CurrentCulture = previous; }
+            });
+            Test("curve data preserves real gaps without interpolated or synthetic zero samples", delegate {
+                var h = new FeedbackHistory(); var f = new Feedback { Mode = 4, Speed = -1, Iq = .3f };
+                h.Add(10, f); h.Add(10.02, f); h.Add(11, f); FeedbackSample[] samples = h.Snapshot(0, 2);
+                Equal(samples.Length, 3); Assert(samples[2].Seconds - samples[1].Seconds > .9, "gap removed");
+                Equal(samples[2].Speed, -1f); Equal(samples[2].Iq, .3f);
+            });
+            Test("wheel X zoom preserves cursor time and leaves Y unchanged", delegate {
+                var view = new PlotViewport { X = new PlotAxisRange(10, 30), Y = new PlotAxisRange(-4, 6) };
+                double anchor = view.X.Minimum + view.X.Span * .25;
+                view.Zoom(PlotZoomRegion.XAxis, 120, .25, .8);
+                Assert(Math.Abs(view.X.Span - 16) < 1e-10, "X zoom step wrong");
+                Assert(Math.Abs(view.X.Minimum + view.X.Span * .25 - anchor) < 1e-10, "cursor time moved");
+                Equal(view.Y.Minimum, -4d); Equal(view.Y.Maximum, 6d);
+                view.Zoom(PlotZoomRegion.XAxis, -120, .25, .8);
+                Assert(Math.Abs(view.X.Minimum - 10) < 1e-10 && Math.Abs(view.X.Maximum - 30) < 1e-10, "opposite scroll not reversible");
+            });
+            Test("wheel Y zoom is local to its plot and preserves cursor value", delegate {
+                var first = new PlotViewport { Y = new PlotAxisRange(-10, 10) }; var second = new PlotViewport();
+                first.Zoom(PlotZoomRegion.YAxis, 120, .1, .75);
+                Equal(first.X.Span, 30d); Equal(second.Y.Span, 2.48d);
+                Assert(Math.Abs(first.Y.Span - 16) < 1e-10 && Math.Abs(first.Y.Minimum + first.Y.Span * .75 - 5) < 1e-10, "Y anchor changed");
+            });
+            Test("plot-area wheel zoom preserves XY range ratio", delegate {
+                var view = new PlotViewport { X = new PlotAxisRange(5, 25), Y = new PlotAxisRange(-3, 7) };
+                double ratio = view.Y.Span / view.X.Span;
+                view.Zoom(PlotZoomRegion.PlotArea, 120, .4, .6);
+                Assert(Math.Abs(view.Y.Span / view.X.Span - ratio) < 1e-10, "XY zoom distorted aspect ratio");
+                Assert(Math.Abs(view.X.Minimum + view.X.Span * .4 - 13) < 1e-10, "XY time anchor moved");
+                Assert(Math.Abs(view.Y.Minimum + view.Y.Span * .6 - 3) < 1e-10, "XY value anchor moved");
+            });
+            Test("repeated wheel zoom stays finite, ordered and within retention scale", delegate {
+                var view = new PlotViewport();
+                for (int i = 0; i < 2000; i++) view.Zoom(PlotZoomRegion.PlotArea, 120, 0, .5);
+                Assert(view.X.Minimum >= 0 && view.X.Span >= .009999 && view.Y.Span > 0, "zoom-in collapsed ranges");
+                for (int i = 0; i < 2000; i++) view.Zoom(PlotZoomRegion.PlotArea, -120, 0, .5);
+                Assert(view.X.Span <= FeedbackHistory.RetentionSeconds && view.Y.Span <= 1.000001e40 && !double.IsInfinity(view.Y.Span), "zoom-out escaped bounds");
+            });
+            Test("invalid ranges rejected and empty wheel events leave ranges intact", delegate {
+                Reject(delegate { new PlotAxisRange(1, 1); }); Reject(delegate { new PlotAxisRange(double.NaN, 2); });
+                var view = new PlotViewport();
+                Assert(!view.Zoom(PlotZoomRegion.None, 120, .5, .5) && !view.Zoom(PlotZoomRegion.PlotArea, 0, .5, .5), "empty wheel changed view");
+                Equal(view.X.Span, 30d); Equal(view.Y.Span, 2.48d);
+            });
+            Test("X drag follows the pointer without changing span or Y", delegate {
+                var view = new PlotViewport { X = new PlotAxisRange(10, 30), Y = new PlotAxisRange(-4, 6) };
+                view.Pan(PlotZoomRegion.XAxis, .25, .75);
+                Equal(view.X.Minimum, 5d); Equal(view.X.Maximum, 25d); Equal(view.Y.Minimum, -4d); Equal(view.Y.Span, 10d);
+            });
+            Test("Y drag is independent and preserves its scale", delegate {
+                var view = new PlotViewport { X = new PlotAxisRange(10, 30), Y = new PlotAxisRange(-4, 6) };
+                var other = new PlotViewport(); view.Pan(PlotZoomRegion.YAxis, .5, .2);
+                Equal(view.Y.Minimum, -2d); Equal(view.Y.Maximum, 8d); Equal(view.X.Minimum, 10d); Equal(other.Y.Minimum, -1.24d);
+            });
+            Test("plot drag moves XY while keeping zoom ratio", delegate {
+                var view = new PlotViewport { X = new PlotAxisRange(10, 30), Y = new PlotAxisRange(-4, 6) };
+                view.Pan(PlotZoomRegion.PlotArea, -.5, -.3);
+                Equal(view.X.Minimum, 20d); Equal(view.X.Span, 20d); Equal(view.Y.Minimum, -7d); Equal(view.Y.Span, 10d);
+                view.Pan(PlotZoomRegion.PlotArea, .5, .3);
+                Equal(view.X.Minimum, 10d); Equal(view.Y.Minimum, -4d);
+            });
+            Test("drag clamps elapsed time at zero without collapsing the window", delegate {
+                var view = new PlotViewport { X = new PlotAxisRange(2, 12) };
+                view.Pan(PlotZoomRegion.XAxis, 20, 0); Equal(view.X.Minimum, 0d); Equal(view.X.Span, 10d);
+                Reject(delegate { view.X.Shift(double.NaN, true); }); Reject(delegate { view.Y.Shift(double.PositiveInfinity, false); });
+            });
+            Test("ticks use readable steps anchored to numeric multiples instead of viewport edges", delegate {
+                var ticks = new PlotTicks(new PlotAxisRange(.544, 30.54), 6);
+                Equal(ticks.Step, 5d); Equal(ticks.Values[0], 5d); Equal(ticks.Values[ticks.Values.Length - 1], 30d);
+                var y = new PlotTicks(new PlotAxisRange(19.07, 42.24), 4);
+                Equal(y.Step, 10d); Equal(y.Label(y.Values[0]), "20");
+            });
+            Test("direct wheel customizes only its axis and restores automatic tracking independently", delegate {
+                var view = new PlotViewport(); Assert(view.AutoX && view.AutoY, "not automatic initially");
+                view.Zoom(PlotZoomRegion.XAxis, 120, .5, .5); Assert(!view.AutoX && view.AutoY, "X wheel changed Y auto state");
+                view.RestoreAutomatic(PlotZoomRegion.XAxis); Assert(view.AutoX && view.AutoY, "X auto not restored");
+                view.Zoom(PlotZoomRegion.YAxis, 120, .5, .5); Assert(view.AutoX && !view.AutoY, "Y wheel changed X auto state");
+                view.RestoreAutomatic(PlotZoomRegion.YAxis); Assert(view.AutoX && view.AutoY, "Y auto not restored");
+                view.Zoom(PlotZoomRegion.PlotArea, 120, .5, .5); Assert(!view.AutoX && !view.AutoY, "XY wheel did not customize both");
+                view.RestoreAutomatic(PlotZoomRegion.XAxis); Assert(view.AutoX && !view.AutoY, "single reset changed the other axis");
+                view.RestoreAutomatic(PlotZoomRegion.PlotArea); Assert(view.AutoX && view.AutoY, "full auto reset failed");
+            });
+            Test("pan changes only touched automatic flags and empty wheel leaves automatic state intact", delegate {
+                var view = new PlotViewport(); view.Zoom(PlotZoomRegion.None, 120, .5, .5); view.Zoom(PlotZoomRegion.PlotArea, 0, .5, .5);
+                Assert(view.AutoX && view.AutoY, "empty wheel disabled auto");
+                view.Pan(PlotZoomRegion.XAxis, .1, .1); Assert(!view.AutoX && view.AutoY, "X pan changed Y state");
+                view.RestoreAutomatic(PlotZoomRegion.PlotArea); view.Pan(PlotZoomRegion.YAxis, .1, .1);
+                Assert(view.AutoX && !view.AutoY, "Y pan changed X state");
+                view.RestoreAutomatic(PlotZoomRegion.PlotArea); view.Pan(PlotZoomRegion.PlotArea, .1, .1);
+                Assert(!view.AutoX && !view.AutoY, "plot pan failed");
+            });
+            Test("annotation cards keep an exact data-point corner in all four drag quadrants", delegate {
+                var anchor = new System.Drawing.PointF(123.5f, 78.25f); var size = new System.Drawing.SizeF(110, 43);
+                foreach (PlotLabelQuadrant quadrant in Enum.GetValues(typeof(PlotLabelQuadrant)))
+                {
+                    System.Drawing.RectangleF box = PlotAnnotation.Bounds(anchor, size, quadrant);
+                    Equal(box.Size, size);
+                    Assert((box.Left == anchor.X || box.Right == anchor.X) && (box.Top == anchor.Y || box.Bottom == anchor.Y), "card detached from point");
+                    var center = new System.Drawing.PointF(box.Left + box.Width / 2, box.Top + box.Height / 2);
+                    Equal(PlotAnnotation.Direction(anchor, center), quadrant);
+                }
+            });
+            Test("panning moves grid positions while preserving globally aligned tick values", delegate {
+                var first = new PlotTicks(new PlotAxisRange(.544, 30.544), 6);
+                var next = new PlotTicks(new PlotAxisRange(2.544, 32.544), 6);
+                Equal(first.Step, next.Step); Equal(first.Values[0], next.Values[0]);
+                Assert((first.Values[0] - .544) / 30 != (next.Values[0] - 2.544) / 30, "grid stuck to pixel divisions");
+                var zoomed = new PlotTicks(new PlotAxisRange(2.544, 14.544), 6); Equal(zoomed.Step, 2d);
+            });
+            Test("fractional and negative ticks have exact readable labels and no negative zero", delegate {
+                var ticks = new PlotTicks(new PlotAxisRange(-.0031, .0031), 6);
+                Equal(ticks.Step, .002d); Equal(ticks.Label(ticks.Values[0]), "-0.002");
+                Equal(ticks.Label(0), "0"); Equal(ticks.Label(ticks.Values[ticks.Values.Length - 1]), "0.002");
+            });
+            Test("tiny and huge ranges have bounded ordered ticks with distinct labels", delegate {
+                foreach (PlotAxisRange range in new PlotAxisRange[] { new PlotAxisRange(-2e-9, 4e-9),
+                    new PlotAxisRange(-1e40, 1e40), new PlotAxisRange(999999999, 999999999.01) })
+                {
+                    var ticks = new PlotTicks(range, 6); Assert(ticks.Values.Length >= 2 && ticks.Values.Length <= 9, "tick count escaped bounds");
+                    var labels = new HashSet<string>();
+                    foreach (double value in ticks.Values)
+                    { Assert(value >= range.Minimum - ticks.Step * 1e-9 && value <= range.Maximum + ticks.Step * 1e-9, "tick outside view");
+                        Assert(labels.Add(ticks.Label(value)), "tick labels collided"); }
+                }
+            });
+            Test("short plots retain multiple useful Y ticks instead of only a zero line", delegate {
+                var ticks = new PlotTicks(new PlotAxisRange(-1.24, 1.24), 2);
+                Equal(ticks.Step, 1d); Equal(ticks.Values.Length, 3);
+                var offset = new PlotTicks(new PlotAxisRange(10.1, 11.9), 2);
+                Assert(offset.Values.Length >= 2, "short plot lost its value scale");
+            });
+            Test("default connection retains original adapter commands and golden frame flags", delegate {
+                var options = CanConnectionSettings.Default;
+                Equal(options.NominalBitRate, 1000000); Equal(options.DataBitRate, 5000000); Equal(options.SerialBaudRate, 1000000); Equal(options.Brs, false);
+                Equal(string.Join(",", options.ConfigurationCommands), "C,S8,Y5,O");
+                Equal(options.FormatFrame(Speed(1, 5).Frame(0)).ToSlcan(), "d0019133F8000003F800000000000");
+            });
+            Test("connection rejects unsupported rates and returns immutable option lists", delegate {
+                Reject(delegate { new CanConnectionSettings(123456, 5000000, 1000000, false); });
+                Reject(delegate { new CanConnectionSettings(1000000, 8000000, 1000000, false); });
+                Reject(delegate { new CanConnectionSettings(1000000, 5000000, 12345, false); });
+                int[] rates = CanConnectionSettings.NominalRates; rates[0] = 123;
+                Equal(CanConnectionSettings.NominalRates[0], 10000);
+                string[] commands = CanConnectionSettings.Default.ConfigurationCommands; commands[0] = "O";
+                Equal(CanConnectionSettings.Default.ConfigurationCommands[0], "C");
+            });
+            Test("all supported adapter rate selections map to exact SLCAN presets", delegate {
+                int[] rates = CanConnectionSettings.NominalRates; string[] commands = { "S0", "S1", "S2", "S3", "S4", "S5", "S6", "S8" };
+                for (int i = 0; i < rates.Length; i++) foreach (int data in CanConnectionSettings.DataRates)
+                {
+                    var options = new CanConnectionSettings(rates[i], data, 1000000, true);
+                    Equal(options.ConfigurationCommands[1], commands[i]); Equal(options.ConfigurationCommands[2], data == 2000000 ? "Y2" : "Y5");
+                }
+            });
+            Test("custom connection applies rates and BRS to settings, motion, enable and stop without reenable", delegate {
+                using (var h = new Harness(new CanConnectionSettings(125000, 2000000, 921600, true)))
+                {
+                    Equal(string.Join(",", h.Device.TestTrace.GetRange(0, 4).ToArray()), "C,S4,Y2,O");
+                    var sent = new List<CanFrame>(); h.Session.FrameTraced += delegate(bool tx, CanFrame f) { if (tx) sent.Add(f); };
+                    h.Session.ExecuteSetting(new SettingCommand(SettingKind.QueryMcuId, 1, 2), h.Now); h.Advance(30);
+                    Equal(h.Session.State, SessionState.Idle);
+                    h.Session.Start(Speed(1, .3), h.Now); h.Advance(80); Equal(h.Session.State, SessionState.Running);
+                    h.Session.Apply(Speed(-1, 100)); h.Advance(400); Equal(h.Session.State, SessionState.Idle);
+                    Equal(h.Device.TestTrace.FindAll(delegate(string line) { return line == "b00121001"; }).Count, 1);
+                    Assert(h.Device.TestTrace.Contains("b001105") && h.Device.TestTrace.Contains("b00121000") &&
+                        h.Device.TestTrace.Exists(delegate(string line) { return line.StartsWith("b001913BF800000"); }), "custom flags not used on wire");
+                    foreach (CanFrame frame in sent) Assert(frame.Fd && frame.Brs, "trace differs from wire format");
+                }
+            });
+            Test("reconnecting with defaults clears previous BRS and custom rates", delegate {
+                using (var h = new Harness(new CanConnectionSettings(500000, 2000000, 115200, true)))
+                {
+                    h.Session.Stop(1, "disconnect", h.Now, true); h.Advance(200); Equal(h.Session.State, SessionState.Disconnected);
+                    var replacement = new SimulatedTransport { RecordTrace = true };
+                    h.Session.Connect(replacement, 1, h.Now); h.Advance(200); h.Run();
+                    Equal(string.Join(",", replacement.TestTrace.GetRange(0, 4).ToArray()), "C,S8,Y5,O");
+                    Assert(replacement.TestTrace.Contains("d00121001"), "BRS leaked into default reconnect");
+                }
+            });
+            Test("motion preview covers every physical byte exactly once using protocol one-based numbering", delegate {
+                foreach (MotionCommand command in new MotionCommand[] { Speed(-1, 5), new MotionCommand(1, MotionMode.Position, 45.5f, 2, .5f, 5),
+                    new MotionCommand(1, MotionMode.Current, -.5f, 1, 1, 5) })
+                {
+                    CanFrame frame = command.Frame(7); var covered = new int[frame.Data.Length];
+                    foreach (PreviewField field in SendPreview.Fields(frame))
+                        for (int i = field.FirstByte - 1; i < field.FirstByte - 1 + field.Length; i++) covered[i]++;
+                    foreach (int count in covered) Equal(count, 1);
+                    Equal(SendPreview.Fields(frame)[1].Range, "Byte2-5");
+                }
+            });
+            Test("preview decodes signed float bytes and distinguishes effective length from FD padding", delegate {
+                CanFrame frame = Speed(-1, 5).Frame(7); PreviewField[] fields = SendPreview.Fields(frame);
+                Equal(fields[1].Hex(frame), "0xBF 0x80 0x00 0x00"); Equal(fields[3].Range, "Byte10"); Equal(fields[3].Hex(frame), "0x07");
+                Equal(fields[4].Range, "Byte11-12"); Equal(fields[4].Hex(frame), "0x00 0x00");
+                string text = SendPreview.Describe(frame);
+                Assert(fields[1].Name.Contains("目标速度 -1 rpm") && text.Contains("速度(rpm)") && text.Contains("12 字节") &&
+                    text.Contains("有效 10") && text.Contains("DLC 0x9"), "ambiguous length or units");
+                string position = SendPreview.Describe(new MotionCommand(1, MotionMode.Position, 20, 2, .5f, 5).Frame(0));
+                Assert(position.Contains("Byte6-9") && position.Contains("Byte10-13") && position.Contains("Byte14") && position.Contains("Byte15-16") && position.Contains("有效 14"), "position field layout wrong");
+            });
+            Test("all supported setting and enable previews map actual payload bytes and selected flags", delegate {
+                foreach (CanFrame frame in new CanFrame[] { Protocol.QueryId(), Protocol.Enable(1, true), Protocol.Enable(1, false),
+                    new SettingCommand(SettingKind.QueryMcuId, 1, 2).Frame(), new SettingCommand(SettingKind.ChangeId, 1, 2).Frame(),
+                    new SettingCommand(SettingKind.SetZero, 1, 2).Frame() })
+                {
+                    int count = 0; foreach (PreviewField field in SendPreview.Fields(frame)) count += field.Length;
+                    Equal(count, frame.Data.Length);
+                    Assert(SendPreview.Describe(new CanConnectionSettings(1000000, 5000000, 1000000, true).FormatFrame(frame)).Contains("BRS 开启"), "preview ignores selected flags");
+                }
+                Equal(SendPreview.Fields(Protocol.QueryId())[0].Range, "Byte1-8");
+            });
+            ProfileTests();
+            LoggingTests.RunCan(Test);
+            Console.WriteLine("ALL " + passed + " TESTS PASSED. No physical port opened."); return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine("FAIL after " + passed + " tests: " + ex); return 1; }
+    }
+
+    static MotionCommand Command(MotorProfile p, MotionMode mode, float target, float speed = 1, float current = .5f, double duration = 0)
+    { return new MotionCommand(1, mode, target, speed, current, duration, p.DefaultFrequency, p); }
+    static CanFrame Classic(params byte[] bytes) { return new CanFrame(1, bytes, false, false); }
+    static void Refuse(Action action)
+    { bool refused = false; try { action(); } catch (InvalidOperationException) { refused = true; } Assert(refused, "Invalid operation accepted"); }
+    static void ProfileTests()
+    {
+        Test("100P independent firmware limits, ratio and original-style FD defaults", delegate {
+            Equal(MotorProfile.P100.Ratio, 24); Assert(MotorProfile.P100 != MotorProfile.P125, "100P aliases 125P");
+            Assert(Array.IndexOf(MotorProfile.All, MotorProfile.P100) >= 0, "100P not selectable");
+            Equal(string.Join(",", MotorProfile.P100.DefaultSettings.ConfigurationCommands), "C,S8,Y5,O");
+            Assert(!MotorProfile.P100.DefaultSettings.Brs && MotorProfile.P100.Fd, "100P default flags");
+            Command(MotorProfile.P100, MotionMode.Speed, 150, 1, 86);
+            Command(MotorProfile.P100, MotionMode.Current, -86);
+            Command(MotorProfile.P100, MotionMode.Position, 360, 150, 86);
+            Reject(delegate { Command(MotorProfile.P100, MotionMode.Speed, 150.1f); });
+            Reject(delegate { Command(MotorProfile.P100, MotionMode.Current, 86.1f); });
+            Reject(delegate { Command(MotorProfile.P100, MotionMode.Position, 361); });
+            Reject(delegate { Command(MotorProfile.P100, MotionMode.Position, 0, 150.1f); });
+            Reject(delegate { Command(MotorProfile.P100, MotionMode.Speed, 1, 1, 86.1f); });
+            Reject(delegate { Command(MotorProfile.P125, MotionMode.Speed, 150); });
+            Command(MotorProfile.P125, MotionMode.Current, 150);
+        });
+        Test("100P golden FD payloads retain output units, sequence and physical padding", delegate {
+            Equal(Command(MotorProfile.P100, MotionMode.Speed, 150, 1, 86).Frame(7).ToSlcan(), "d0019134316000042AC0000070000");
+            Equal(Command(MotorProfile.P100, MotionMode.Position, -90, 150, 86).Frame(9).ToSlcan(), "d001A12C2B400004316000042AC0000090000");
+            Equal(Command(MotorProfile.P100, MotionMode.Current, -86).Frame(4).ToSlcan(), "d001614C2AC000004");
+            string preview = SendPreview.Describe(Command(MotorProfile.P100, MotionMode.Position, -90, 150, 86).Frame(9));
+            Assert(preview.Contains("Byte6-9") && preview.Contains("Byte10-13") && preview.Contains("有效 14"), "100P preview lost byte mapping");
+        });
+        Test("100P feedback uses its own profile with unchanged mode, units and constant voltage field", delegate {
+            Feedback f = Feedback.Decode(ReplyText.TestExample(1, 0), MotorProfile.P100);
+            Equal(f.Profile, MotorProfile.P100); Equal(f.Mode, 4); Equal(f.Position, -20f); Equal(f.Speed, 1f);
+            Equal(f.Iq, .5f); Equal(f.ProtocolVoltage, 48f);
+            var history = new FeedbackHistory(); Assert(history.Add(1, f), "100P telemetry not accepted for curves");
+            Equal(history.At(0).Speed, 1f);
+        });
+        Test("100P applies full position snapshot without reenable, deadline extension or cross-profile updates", delegate {
+            using (var h = new Harness(MotorProfile.P100.DefaultSettings))
+            {
+                Refuse(delegate { h.Session.Start(Speed(1, 0), h.Now); });
+                h.Session.Start(Command(MotorProfile.P100, MotionMode.Position, 10, 2, .5f, .2), h.Now); h.Advance(80);
+                Equal(h.Session.State, SessionState.Running);
+                Refuse(delegate { h.Session.Apply(Command(MotorProfile.P125, MotionMode.Position, 10)); });
+                h.Session.Apply(Command(MotorProfile.P100, MotionMode.Position, -60, 4, 85.5f, 30)); h.Advance(25);
+                Equal(h.Session.LastMotionSent.Profile, MotorProfile.P100); Equal(h.Session.LastMotionSent.Target, -60f);
+                Equal(h.Session.LastMotionSent.SpeedLimit, 4f); Equal(h.Session.LastMotionSent.CurrentLimit, 85.5f);
+                h.Advance(500); Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 1);
+            }
+        });
+        Test("100P MCUID uses 13 meaningful bytes in a physical 16-byte frame and retains FD setting transactions", delegate {
+            var command = new SettingCommand(SettingKind.QueryMcuId, 1, 2, MotorProfile.P100);
+            Equal(command.Frame().ToSlcan(), "d001105");
+            byte[] d = new byte[16]; d[0] = 0x85; for (int i = 1; i <= 12; i++) d[i] = (byte)i;
+            d[13] = 0xE1; d[14] = 0xE2; d[15] = 0xE3;
+            var reply = new CanFrame(1, d, true, false);
+            Assert(command.Matches(reply), "physical UID reply rejected");
+            Assert(ReplyText.Describe(reply).Contains("0x0C") && !ReplyText.Describe(reply).Contains("0xE1"), "UID includes stale padding");
+            using (var h = new Harness(MotorProfile.P100.DefaultSettings))
+            {
+                SettingResult result = null; h.Session.SettingReceived += delegate(SettingResult r) { result = r; };
+                h.Session.ExecuteSetting(command, h.Now); h.Advance(10);
+                Assert(result != null && result.Success && result.Text.Contains("0x0C"), "100P UID transaction failed");
+                Equal(h.Enables, 0);
+            }
+        });
+        Test("60P preserves FD field layout, separate limits and BRS defaults", delegate {
+            Equal(Command(MotorProfile.P60, MotionMode.Position, 10).Frame(1).ToSlcan(), "d001A12412000003F8000003F000000010000");
+            Equal(Command(MotorProfile.P60, MotionMode.Speed, 1).Frame(1).ToSlcan(), "d0019133F8000003F000000010000");
+            Equal(Command(MotorProfile.P60, MotionMode.Current, .5f).Frame(1).ToSlcan(), "d0016143F00000001");
+            Assert(!MotorProfile.P60.DefaultSettings.FormatFrame(Command(MotorProfile.P60, MotionMode.Current, 25.4f).Frame(0)).Brs, "60P BRS must default off");
+            Command(MotorProfile.P60, MotionMode.Speed, 125); Reject(delegate { Command(MotorProfile.P60, MotionMode.Speed, 125.1f); });
+            Reject(delegate { Command(MotorProfile.P60, MotionMode.Current, 25.5f); });
+            Reject(delegate { Command(MotorProfile.P60, MotionMode.Position, 10, 126); });
+            Reject(delegate { Command(MotorProfile.P60, MotionMode.Speed, 1, 1, 26); });
+            Reject(delegate { Command(MotorProfile.P125, MotionMode.Speed, 125); });
+        });
+        Test("40H six independent firmware golden vectors: PP/PV/PC signed targets", delegate {
+            Equal(Protocol.Hex(Command(MotorProfile.H40, MotionMode.Position, 12.5f).Frame(99).Data, false), "2829000000028015");
+            Equal(Protocol.Hex(Command(MotorProfile.H40, MotionMode.Position, -12.5f).Frame(0).Data, false), "3829000000028015");
+            Equal(Command(MotorProfile.H40, MotionMode.Speed, 2).Frame(0).ToSlcan(), "t00184140000000000532");
+            Equal(Command(MotorProfile.H40, MotionMode.Speed, -2).Frame(0).ToSlcan(), "t001841C0000000000532");
+            Equal(Command(MotorProfile.H40, MotionMode.Current, .5f).Frame(0).ToSlcan(), "t00186100320000000000");
+            Equal(Command(MotorProfile.H40, MotionMode.Current, -.5f).Frame(0).ToSlcan(), "t001861FFCE0000000000");
+        });
+        Test("40H PP fields independently recovered at boundaries and random float bit patterns", delegate {
+            var random = new Random(17);
+            for (int i = 0; i < 128; i++)
+            {
+                float angle = i == 0 ? -359 : i == 1 ? 359 : (float)(random.NextDouble() * 718 - 359);
+                float speed = random.Next(1, 612) / 10f, current = random.Next(1, 29) / 10f;
+                byte[] d = Command(MotorProfile.H40, MotionMode.Position, angle, speed, current).Frame(0).Data;
+                uint bits = ((uint)(d[0] & 31) << 27) | ((uint)d[1] << 19) | ((uint)d[2] << 11) | ((uint)d[3] << 3) | ((uint)d[4] >> 5);
+                Equal(BitConverter.ToSingle(BitConverter.GetBytes(bits), 0), angle);
+                Equal((((d[4] & 31) << 10) | (d[5] << 2) | (d[6] >> 6)), (int)Math.Round(speed * 10));
+                Equal((((d[6] & 63) << 6) | (d[7] >> 2)), (int)Math.Round(current * 10)); Equal(d[7] & 3, 1);
+            }
+        });
+        Test("40H rejects firmware-limit overflow, fractional raw units and nonfinite inputs", delegate {
+            Command(MotorProfile.H40, MotionMode.Current, -2.88f); Command(MotorProfile.H40, MotionMode.Speed, 61.1f, 1, 2.8f);
+            Reject(delegate { Command(MotorProfile.H40, MotionMode.Current, 2.89f); });
+            Reject(delegate { Command(MotorProfile.H40, MotionMode.Current, .015f); });
+            Reject(delegate { Command(MotorProfile.H40, MotionMode.Speed, 61.2f); });
+            Reject(delegate { Command(MotorProfile.H40, MotionMode.Position, 360); });
+            Reject(delegate { Command(MotorProfile.H40, MotionMode.Position, 0, .15f); });
+            Reject(delegate { Command(MotorProfile.H40, MotionMode.Speed, 0, 1, 2.9f); });
+            Reject(delegate { Command(MotorProfile.H40, MotionMode.Speed, 0, 1, .15f); });
+            Reject(delegate { Command(MotorProfile.H40, MotionMode.Speed, float.NaN); });
+        });
+        Test("40H adapter configuration omits FD data-rate command; frame mismatch refused", delegate {
+            Equal(string.Join(",", MotorProfile.H40.DefaultSettings.ConfigurationCommands), "C,S8,O");
+            Reject(delegate { new CanConnectionSettings(1000000, 5000000, 1000000, true, MotorProfile.H40); });
+            Reject(delegate { MotorProfile.H40.DefaultSettings.FormatFrame(Protocol.Enable(1, true)); });
+            Reject(delegate { CanConnectionSettings.Default.FormatFrame(Command(MotorProfile.H40, MotionMode.Current, 0).Frame(0)); });
+        });
+        Test("40H harmonic feedback endpoints, biased unsigned current and unknown mode", delegate {
+            Feedback f = Feedback.Decode(Classic(0x20, 0, 0, 0, 0, 0, 0, 0), MotorProfile.H40);
+            Assert(Math.Abs(f.Position + 6.28 * 180 / Math.PI) < .001 && Math.Abs(f.Speed + 21 * 60 / (2 * Math.PI)) < .001, "rad conversion");
+            Equal(f.Iq, -200f); Equal(f.Mode, -1); Assert(!f.HasTemperature && float.IsNaN(f.ProtocolVoltage), "fabricated telemetry");
+            f = Feedback.Decode(Classic(0x26, 255, 255, 255, 255, 255, 255, 255), MotorProfile.H40);
+            Equal(f.Iq, 200f); Equal(f.Errors, 6); Assert(f.ErrorText.Contains("过压"), "error treated as bit mask");
+            f = Feedback.Decode(Classic(0x20, 0x80, 0, 0, 0x80, 0, 0x80, 0), MotorProfile.H40);
+            Assert(Math.Abs(f.Position) < .001 && Math.Abs(f.Speed) < .004 && f.Iq > 0 && f.Iq < .004, "quantized zero");
+            var history = new FeedbackHistory(); Assert(history.Add(1, f), "unknown-mode classic telemetry rejected from history");
+            Equal(history.At(0).Mode, -1);
+        });
+        Test("40H brief, temperature, wrong-format and settings frames cannot decode as motion", delegate {
+            foreach (byte type in new byte[] { 0x40, 0x80, 0xA0, 0xE0 })
+                Assert(Feedback.Decode(Classic(type, 10, 255, 255, 255, 255, 255, 255), MotorProfile.H40) == null, "stale tail became measurements");
+            Assert(Feedback.Decode(new CanFrame(1, new byte[8], true, false), MotorProfile.H40) == null, "FD accepted");
+            Assert(Feedback.Decode(Classic(0x20, 0, 0, 0, 0, 0, 0, 0), MotorProfile.P125) == null, "classic accepted by FD");
+            TemperatureReading t = ClassicProtocol.DecodeTemperature(Classic(0xA0, 10, 0, 101, 0, 104, 0xFF, 0xFF));
+            Equal(t.Motor, 25.5f); Equal(t.Mos, 27f);
+        });
+        Test("60P simulator startup and whole-snapshot apply retain FD enable and deadline protections", delegate {
+            using (var h = new Harness(MotorProfile.P60.DefaultSettings))
+            {
+                bool brsReply = false;
+                h.Session.FrameTraced += delegate(bool isTx, CanFrame frame) { if (!isTx && frame.Data.Length == 16 && frame.Brs) brsReply = true; };
+                h.Session.Start(Command(MotorProfile.P60, MotionMode.Position, 10, 1, .5f, .25), h.Now); h.Advance(80);
+                Equal(h.Session.State, SessionState.Running); h.Session.Apply(Command(MotorProfile.P60, MotionMode.Position, -10, 2, .6f, 30)); h.Advance(25);
+                Equal(h.Session.LastMotionSent.Target, -10f); Equal(h.Session.LastMotionSent.SpeedLimit, 2f); h.Advance(500); Equal(h.Session.State, SessionState.Idle);
+                Equal(h.Device.TestTrace.FindAll(delegate(string s) { return s == "d00121001"; }).Count, 1);
+                foreach (string line in h.Device.TestTrace)
+                { CanFrame frame; if (Protocol.TryParse(line, out frame)) Assert(frame.Fd && !frame.Brs, "60P actual TX used BRS"); }
+                Assert(brsReply, "60P BRS device reply not accepted with BRS-off host TX");
+            }
+        });
+        Test("40H connect and quiet startup do not send fake enable, stop or preloaded motion", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                Equal(h.Device.TestTrace.Count, 3); h.Session.Start(Command(MotorProfile.H40, MotionMode.Position, 12.5f), h.Now);
+                h.Advance(149); Equal(h.Device.TestTrace.Count, 3); h.Advance(12); Equal(h.Session.State, SessionState.Running);
+                Assert(h.Session.LastFeedback != null && h.Session.LastFeedback.Mode == -1, "valid telemetry missing");
+                foreach (string line in h.Device.TestTrace) Assert(line.Length <= 2 || line.StartsWith("t0018"), "fake FD/enable/stop sent");
+                Refuse(delegate { h.Session.Start(Command(MotorProfile.H40, MotionMode.Speed, 1), h.Now); });
+            }
+        });
+        Test("40H speed ramp bounds every transmitted change, including reverse and apply", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                float previous = 0; double at = 0;
+                h.Session.MotionSent += delegate(MotionCommand cmd) {
+                    if (at != 0) Assert(Math.Abs(cmd.Target - previous) <= (h.Now - at) * .01001 + .00001, "slew exceeded");
+                    previous = cmd.Target; at = h.Now;
+                };
+                h.Session.Start(Command(MotorProfile.H40, MotionMode.Speed, 20), h.Now); h.Advance(500);
+                Assert(h.Session.LastMotionSent.Target > 0 && h.Session.LastMotionSent.Target < 4, "first target jumped");
+                h.Session.Apply(Command(MotorProfile.H40, MotionMode.Speed, -20)); h.Advance(500);
+                Assert(h.Session.LastMotionSent.Target < 0, "reverse ramp absent");
+            }
+        });
+        Test("40H stop cancels all node traffic and never claims acknowledged disable", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                string last = ""; h.Session.StateChanged += delegate(SessionState state, string text) { last = text; };
+                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(180);
+                int count = h.Device.TestTrace.Count; h.Session.Stop(1, "test", h.Now, false); h.Advance(600);
+                Equal(h.Device.TestTrace.Count, count); Equal(h.Session.State, SessionState.Idle); Assert(last.Contains("状态未知"), "false disable claim");
+                Refuse(delegate { h.Session.Apply(Command(MotorProfile.H40, MotionMode.Current, 0)); });
+                h.Advance(500); Equal(h.Device.TestTrace.Count, count);
+            }
+        });
+        Test("40H feedback loss cannot be kept alive by temperature, brief replies or wrong node", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(180);
+                h.Device.DropStatus = true; h.Advance(2); double fresh = h.Session.LastFeedbackAt;
+                for (int i = 0; i < 8; i++)
+                {
+                    h.Device.Inject(Classic(0xA0, 10, 0, 102, 0, 104, 0, 0)); h.Device.Inject(Classic(0x40, 255, 255, 255, 255, 255, 255, 255));
+                    h.Device.Inject(new CanFrame(2, new byte[] { 0x20, 0, 0, 0, 0, 0, 0, 0 }, false, false)); h.Advance(15);
+                }
+                Equal(h.Session.LastFeedbackAt, fresh); Assert(h.Session.State != SessionState.Running, "non-motion frames kept run alive");
+            }
+        });
+        Test("40H faults and late scheduling stop without any disable writes or automatic restart", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(180);
+                int n = h.Device.TestTrace.Count; h.Device.Inject(Classic(0x22, 0x80, 0, 0, 0x80, 0, 0x80, 0)); h.Advance(200);
+                Equal(h.Session.State, SessionState.Idle); Equal(h.Device.TestTrace.Count, n);
+                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(180);
+                n = h.Device.TestTrace.Count; h.Now += 76; h.Session.Tick(h.Now); h.Advance(500); Equal(h.Device.TestTrace.Count, n);
+            }
+        });
+        Test("40H duration is not extended by apply and profile switching is refused", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                Refuse(delegate { h.Session.Start(Speed(1, 0), h.Now); });
+                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f, 1, .5f, .1), h.Now); h.Advance(180);
+                h.Session.Apply(Command(MotorProfile.H40, MotionMode.Current, -.5f, 1, .5f, 30)); h.Advance(300);
+                Equal(h.Session.State, SessionState.Idle);
+            }
+        });
+        Test("40H local TX echo is logged but never becomes telemetry or fault feedback", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                h.Session.Start(Command(MotorProfile.H40, MotionMode.Position, 12.5f), h.Now); h.Advance(180);
+                h.Device.DropStatus = true; h.Advance(2); double fresh = h.Session.LastFeedbackAt;
+                h.Device.Inject(h.Session.LastMotionSent.Frame(0)); h.Advance(2);
+                Equal(h.Session.LastFeedbackAt, fresh); Equal(h.Session.State, SessionState.Running);
+            }
+        });
+        Test("40H settings use 0x7FF; matching ignores undefined tails but rejects other nodes", delegate {
+            var query = new SettingCommand(SettingKind.QueryId, 1, 2, MotorProfile.H40);
+            Equal(query.Frame().ToSlcan(), "t7FF8FFFF008200000000");
+            var change = new SettingCommand(SettingKind.ChangeId, 1, 2, MotorProfile.H40);
+            Equal(change.Frame().ToSlcan(), "t7FF80001000400020000");
+            Equal(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.H40).Frame().ToSlcan(), "t7FF80001000300000000");
+            Assert(change.Matches(new CanFrame(0x7FF, new byte[] { 0, 2, 1, 4, 0xFF, 0xCC, 0x80, 1 }, false, false)), "tail incorrectly required zero");
+            Assert(!change.Matches(new CanFrame(0x7FF, new byte[] { 0, 1, 1, 4, 0, 0, 0, 0 }, false, false)), "wrong node accepted");
+            Assert(!new SettingCommand(SettingKind.QueryMcuId, 1, 2, MotorProfile.H40).Supported, "unsupported MCU query exposed");
+        });
+        Test("40H Flash operations require manual stop confirmation and never retry when reply lost", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                Refuse(delegate { h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.H40), h.Now); });
+                Equal(h.Device.TestTrace.Count, 3); h.Device.DropSettingAck = true;
+                h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.H40, true), h.Now); h.Advance(1400);
+                Equal(h.Session.State, SessionState.Idle); Equal(h.Device.TestTrace.FindAll(delegate(string s) { return s == "t7FF80001000300000000"; }).Count, 1);
+            }
+        });
+        Test("40H ID change updates target only after single read query confirms candidate", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                SettingResult result = null; h.Session.SettingReceived += delegate(SettingResult r) { result = r; };
+                h.Session.ExecuteSetting(new SettingCommand(SettingKind.ChangeId, 1, 2, MotorProfile.H40, true), h.Now); h.Advance(300);
+                Assert(result != null && result.Success && result.NewId == 2, "ID not confirmed");
+                Equal(h.Device.TestTrace.FindAll(delegate(string s) { return s == "t7FF80001000400020000"; }).Count, 1);
+                Equal(h.Device.TestTrace.FindAll(delegate(string s) { return s == "t7FF8FFFF008200000000"; }).Count, 1);
+            }
+        });
+        Test("40H previews describe bit-packed PP, nonzero timeout and corrected PC opcode", delegate {
+            Assert(SendPreview.Describe(Command(MotorProfile.H40, MotionMode.Position, 12.5f).Frame(0)).Contains("Byte1[4:0]～Byte5[7:5]"), "bit layout missing");
+            Assert(SendPreview.Describe(Command(MotorProfile.H40, MotionMode.Speed, 2).Frame(0)).Contains("Byte8 超时 0x32"), "timeout missing");
+            Assert(SendPreview.Describe(Command(MotorProfile.H40, MotionMode.Current, .5f).Frame(0)).Contains("0x61"), "PDF typo retained");
+        });
+        Test("40H stop and disconnect during quiet startup prevent every control frame", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(100);
+                h.Session.Stop(1, "cancel", h.Now, false); h.Advance(500); Equal(h.Device.TestTrace.Count, 3);
+                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(100);
+                h.Session.Stop(1, "disconnect", h.Now, true); h.Advance(500); Equal(h.Session.State, SessionState.Disconnected);
+                Equal(string.Join(",", h.Device.TestTrace), "C,S8,O,C");
+            }
+        });
+        Test("40H serial failure cannot send fake disable or automatically resume", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(180);
+                int n = h.Device.TestTrace.Count; h.Device.FailWrites = true; h.Advance(500);
+                Equal(h.Session.State, SessionState.Disconnected); Equal(h.Device.TestTrace.Count, n);
+                h.Device.FailWrites = false; h.Advance(1000); Equal(h.Device.TestTrace.Count, n);
+            }
+        });
+        Test("40H stop cancels queued Flash write before quiet period completes", delegate {
+            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+            {
+                h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.H40, true), h.Now); h.Advance(100);
+                h.Session.Stop(1, "cancel setting", h.Now, false); h.Advance(500); Equal(h.Device.TestTrace.Count, 3);
+                Equal(h.Session.State, SessionState.Idle);
+            }
+        });
+        Test("60P MCUID remains raw and does not claim a valid unique identity", delegate {
+            using (var h = new Harness(MotorProfile.P60.DefaultSettings))
+            {
+                SettingResult result = null; h.Session.SettingReceived += delegate(SettingResult r) { result = r; };
+                h.Session.ExecuteSetting(new SettingCommand(SettingKind.QueryMcuId, 1, 2, MotorProfile.P60), h.Now); h.Advance(10);
+                Assert(result != null && result.Text.Contains("不保证唯一身份") && result.Text.Contains("0x00"), "unimplemented UID mislabeled");
+            }
+        });
+        Test("40H unknown-mode curve CSV preserves deg/rpm/A without inventing a firmware mode", delegate {
+            var h = new FeedbackHistory();
+            Feedback f = Feedback.Decode(Classic(0x20, 0x80, 0, 0, 0x80, 0, 0x80, 0), MotorProfile.H40);
+            Assert(h.Add(1, f), "classic history rejected");
+            using (var text = new StringWriter(CultureInfo.InvariantCulture))
+            { h.WriteCsv(text); Assert(text.ToString().Contains("firmware_mode,output_angle_deg,output_speed_rpm,iq_A") && text.ToString().Contains("0.000000,-1,"), "unknown mode not preserved"); }
+        });
+    }
+}

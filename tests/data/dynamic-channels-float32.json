@@ -1,0 +1,60 @@
+{
+  "generator": "Python struct/zlib independent of C# encoder",
+  "frames": [
+    {
+      "first": 0,
+      "groups": 7,
+      "channels": 1,
+      "bytes": 44
+    },
+    {
+      "first": 7,
+      "groups": 7,
+      "channels": 2,
+      "bytes": 72
+    },
+    {
+      "first": 14,
+      "groups": 32,
+      "channels": 3,
+      "bytes": 400
+    },
+    {
+      "first": 46,
+      "groups": 7,
+      "channels": 4,
+      "bytes": 128
+    },
+    {
+      "first": 53,
+      "groups": 32,
+      "channels": 9,
+      "bytes": 1168
+    },
+    {
+      "first": 85,
+      "groups": 32,
+      "channels": 12,
+      "bytes": 1552
+    },
+    {
+      "first": 117,
+      "groups": 32,
+      "channels": 16,
+      "bytes": 2064
+    },
+    {
+      "first": 149,
+      "groups": 32,
+      "channels": 32,
+      "bytes": 4112
+    },
+    {
+      "first": 181,
+      "groups": 32,
+      "channels": 64,
+      "bytes": 8208
+    }
+  ],
+  "total_samples": 213
+}

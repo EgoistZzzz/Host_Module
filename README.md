@@ -1,1 +1,68 @@
-# 125P_Repository
+# 电机调试上位机 · CAN / USART
+
+独立 C# / WinForms 电机调试工具，集成 CAN 控制、USART/DSLogic 接收和可拖放的多通道绘图。运行环境为 Windows x64、.NET Framework 4.8，主程序 `MotorHost.exe`。
+
+[GitHub 仓库](https://github.com/EgoistZzzz/Host_Module) · [下载便携版](https://github.com/EgoistZzzz/Host_Module/releases) · [项目记忆](PROJECT_MEMORY.md)
+
+**只想使用**：从仓库 Releases 下载 `Host_Module-windows-x64.zip`，完整解压后双击 `MotorHost.exe`，无需安装开发工具。便携包包含 DSLogic 桥接；系统仍需 .NET Framework 4.8，连接硬件时需相应驱动。见 [便携版使用说明](docs/QUICKSTART.md)。
+
+**需要开发**：clone 源码后双击 `Start.cmd`，缺少主程序或桥接时会自动构建 C# 和 Rust 后启动。完整开发环境需要 .NET Framework 4.8、Rust stable MSVC 和 Visual C++/Windows SDK；只用 CAN、USART 串口、模拟和文件回放时，可运行 `Start.cmd -CsOnly`。Git 源码仓库不提交编译后的 EXE。详见 [一键构建说明](docs/BUILD.md)。
+
+**一键完整构建**：双击 `Build.cmd`，自动检查环境、编译两种语言、运行离线测试并生成源码包和便携包。构建日志保存在 `dist/build-logs`。
+
+## 连接与控制
+
+- 左上选择 125P、100P、60P 或 40H，仅在 CAN 断开时切换。CAN 和 USART 独立连接、采集和记录。
+- 两路均用一个“连接 / 断开连接”按钮；状态灯表示连接状态。最右停止按钮跨两行，Esc 执行同一 CAN 停止流程。
+- USART 默认 12000000 baud、20000 组/s；DSLogic 默认通道 4、100 MS/s、关闭反相。DSLogic 模式隐藏 COM/刷新，窄窗口参数位于“采集设置”，连接栏单行且无滚动条。
+- “采样率 (MS/s)”是 DSLogic 的逻辑采集速率，500 MS/s 表示设置每秒 5 亿个采样点；“采样组/s”用于解释串口数据的名义时间，不改变固件频率。
+- 控制模式提供输出轴速度 rpm、相对零点累计角度 °、Iq 电流 A。运行时长默认 0 秒，表示持续运行。
+- 运行中按 Enter 或点击应用提交整组目标与限幅。编辑本身不发送；空闲 Enter 不启动，应用目标不延长运行时限。
+- 40H 停止是停止发送，禁能状态保持未知；其行为不同于 FD 电机。
+
+## 自动日志开关
+
+“通信日志”页右上角的 **CAN 自动存盘 / USART 自动存盘** 可分别开关，默认保持原来的开启状态，选择会保存到 `config/logging.ini` 并在下次启动恢复。运行中可切换：关闭会收尾当前文件，重新开启会创建新文件；不停止控制、采集或界面日志。USART 开关同时控制自动诊断 `.log` 和最多 1 MiB 的诊断 `.rx.bin`，与手动“开始录波”独立。关闭不删除已有记录。
+
+## 绘图与记录
+
+USART 按收到的数据列出 CH0、CH1……，初始无图窗。拖到空白处创建图窗，拖进已有图窗叠加；共享 X 分栏时可新开一栏或加入已有栏。
+
+- “新建页面”增加绘图页，双击页签改名，右键可删除。页面和布局目前只在本次运行中保留。
+- 图窗可移动、缩放，绘图画布可双向滚动。“清空本页”不清缓存或其他页。
+- 图例菜单可改曲线颜色；“设置”可选择共享 X 分栏、默认时长或手动 XY。“默认”恢复本图默认范围。
+- X 滚轮保留跟随状态，拖动 X/XY 才固定。双击 X 追上最新并保留跨度。
+- 点击多个真实采样点保留标签，拖动标签改变位置，角点保持锚定采样点。清除标签不清数据。
+- 暂停只冻结显示，后台采集、录波和 CAN 控制继续。
+- CAN 参考只记录实际成功发送值，未提交编辑不绘制，停止留缺口。与 USART 按首包到达时刻近似对齐，不是硬件同步。
+- “CAN 反馈”提供角度、转速和 Iq，可拖入 USART 的新图窗、已有图窗或共享 X 分栏，也可与 CH、发送参考混画。无需连接 USART 就能单独画 CAN 反馈；历史 USART 文件回放不叠加当前 CAN 数据。
+- “接收与记录”提供缓存 CSV、BIN 转完整 CSV、验证报告。原始 BIN 保留接收字节；CAN 参考不写入 USART BIN/CSV。
+- “接收与记录 → 时间轴设置”可配置 TIMER_CNT 相位校正。当前 125P 默认 CH0、200 MHz（5 ns/计数）、0..4999、固定上数段；只校正当前无版本 PCUR。异常值回退名义时间；原始值不变。录波保存参数，回放沿用；旧文件默认名义时间。详见 [校正说明](docs/TIMER_CNT-TimeAxis.md)，该功能不实现 CAN 硬件同步。
+
+当前 PCUR 无线上版本字段，15 字节头。当前参考固件为 32 组×7 通道、911 字节，演示仍为 32×9、1167 字节；通道按有效帧头识别，名称为 CH 下标。当前参考固件 CH3 为 Iq。历史格式兼容保留，文档入口见 [docs/README.md](docs/README.md)。
+
+## 构建与验证
+
+```powershell
+# 在仓库根目录执行
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1 -Test
+.\MotorHost.exe --style-ui-smoke 'tests\results\style-check'
+.\MotorHost.exe --module-ui-smoke 'tests\results\module-check'
+# 完整 CAN 及合并界面回归
+.\MotorHost.exe --ui-smoke 'tests\results\full-check'
+```
+
+这些自检使用模拟和本地回放，不打开真实串口或 USB。本地已有验收结果位于 `tests/results/latest`，运行结果由 Git 忽略；开发与验证约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。实机链路与电机行为需单独验收。
+
+## 目录
+
+| 路径 | 内容 |
+|---|---|
+| `src/` | 当前 C# 源码和离线界面自检 |
+| `tests/` | 测试源码、固定输入和最新验收结果 |
+| `native/`、`tools/DSLogicBridge.exe` | DSLogic 桥接源码和运行依赖 |
+| `docs/` | 协议入口与历史参考 |
+| `logs/`、`records/` | 运行日志与录波，按需生成 |
+| `archive/` | 已校验的旧备份、过程文件与历史日志归档 |
+
+GitHub 上传步骤和可检查的源码包见 [上传说明](docs/GITHUB.md)。唯一完整项目记忆统一保存在 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)；AGENTS.md 只作开发入口。本地历史归档、日志和录波保留在本机。项目许可证尚未指定，第三方来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

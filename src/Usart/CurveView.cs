@@ -1,0 +1,499 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace PhaseCurrentHost
+{
+    public sealed partial class CurveView : UserControl, IMessageFilter
+    {
+        readonly Receiver receiver;
+        internal PlotCanvas Canvas { get { return CurrentPage.Canvas; } }
+        internal readonly ChannelBrowser Browser = new ChannelBrowser();
+        List<PlotWindow> windows { get { return CurrentPage.Windows; } }
+        readonly CheckBox sync = new CheckBox { Text = "联动各图 X", AutoSize = true };
+        readonly Button pause = new MotorHost.UiButton(), clearLayout = new MotorHost.UiButton();
+        readonly Label summary = new Label();
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        readonly string dragFormat = "MotorHost.UsartChannel." + Guid.NewGuid().ToString("N");
+        readonly double[] lastTime = new double[3];
+        readonly int[] lastCounts = { -1, -1, -1 };
+        ScopeChannel? dragged;
+        CurrentHistory[] frozen;
+        MotorHost.ReferenceHistory references;
+        MotorHost.CanFeedbackHistory feedback;
+        CurrentSample[] frozenReferences = new CurrentSample[0];
+        CurrentSample[] frozenFeedback = new CurrentSample[0];
+        bool frozenReferencesAllowed;
+        long lastReferenceRevision = -1;
+        long lastFeedbackRevision = -1;
+        CurrentPlot active;
+        bool installed, dirty = true;
+        int nextNumber = 1;
+        double nextCatalog;
+        int frameRevision;
+        bool preparing;
+        sealed class SeriesFrame
+        {
+            internal CurrentPlot Chart;
+            internal ScopeSeries Series;
+            internal double Start, End;
+            internal int Pixels;
+            internal CurrentHistory Frozen;
+            internal CurrentSample[] Values;
+        }
+        internal ContextMenuStrip LaneMenu { get; private set; }
+
+        internal IList<PlotWindow> Windows { get { return windows.AsReadOnly(); } }
+        internal bool FrameReady { get { return !preparing && !dirty; } }
+        internal bool HasPendingFrame { get { return preparing; } }
+        public bool Paused { get { return frozen != null; } }
+        internal void AttachReferences(MotorHost.ReferenceHistory source)
+        {
+            references = source; Browser.EnableReferences(); RefreshNow();
+        }
+        internal void AttachFeedback(MotorHost.CanFeedbackHistory source)
+        { feedback = source; Browser.EnableFeedback(); RefreshNow(); }
+        double ReferenceOffset
+        {
+            get {
+                var time = receiver.DisplayTime;
+                if (time.Anchored) return time.Offset;
+                double origin = references == null || references.Count == 0 ? double.PositiveInfinity : references.Origin;
+                if (feedback != null && feedback.Count > 0) origin = Math.Min(origin, feedback.Origin);
+                return double.IsPositiveInfinity(origin) ? 0 : origin;
+            }
+        }
+
+        public CurveView(Receiver source)
+        {
+            receiver = source; Dock = DockStyle.Fill; BackColor = Color.White;
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = Padding.Empty, Padding = new Padding(3) };
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
+            Controls.Add(root);
+
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true,
+                Padding = new Padding(1, 2, 0, 3), Margin = Padding.Empty };
+            pause.Text = "暂停显示"; pause.Click += delegate { SetPaused(!Paused); }; AddButton(bar, pause);
+            AddButton(bar, "追上最新", delegate { FollowLatest(); });
+            AddButton(bar, "清除标签", delegate { foreach (var item in windows) item.Chart.ClearSelections(); });
+            sync.Margin = new Padding(6, 7, 4, 0); bar.Controls.Add(sync);
+            sync.CheckedChanged += delegate { if (sync.Checked) Align(); };
+            AddButton(bar, "保存图片", delegate {
+                using (var dialog = new SaveFileDialog { Filter = "PNG 图片|*.png", FileName = "USART_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".png" })
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                        try { SaveImage(dialog.FileName); } catch (Exception ex) { MessageBox.Show(this, ex.Message); }
+            });
+            clearLayout.Text = "清空本页"; clearLayout.Click += delegate { ClearLayout(); }; AddButton(bar, clearLayout);
+            AddButton(bar, "新建页面", delegate { AddPage(null); });
+            AddButton(bar, "页面名称", delegate { RenameCurrentPage(); });
+            root.Controls.Add(bar, 0, 0);
+
+            var body = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, RowCount = 1, ColumnCount = 2 };
+            body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            body.Controls.Add(Browser, 0, 0); body.Controls.Add(pageTabs, 1, 0);
+            InitializePages();
+            root.Controls.Add(body, 0, 1);
+            summary.Dock = DockStyle.Fill; summary.TextAlign = ContentAlignment.MiddleLeft;
+            summary.AutoEllipsis = true; summary.ForeColor = Color.FromArgb(95, 112, 133);
+            root.Controls.Add(summary, 0, 2);
+
+            Browser.DragSignal += delegate(ScopeChannel key, Control origin) {
+                var data = BeginChannelDrag(key);
+                if (data == null) return;
+                try { origin.DoDragDrop(data, DragDropEffects.Copy); }
+                finally { EndDrag(); }
+            };
+            VisibleChanged += delegate { dirty = true; };
+            RefreshData();
+        }
+
+        public static void AddButton(Control bar, string text, EventHandler action)
+        {
+            var button = new MotorHost.UiButton { Text = text }; button.Click += action; AddButton(bar, button);
+        }
+        public static void AddButton(Control bar, Button button)
+        {
+            MotorHost.UiButton.ToolbarSize(button);
+            button.FlatStyle = FlatStyle.Flat; button.FlatAppearance.BorderColor = Color.FromArgb(206, 218, 230);
+            bar.Controls.Add(button);
+        }
+
+        int ChannelCount(FrameKind kind)
+        {
+            if (!Paused) return receiver.FrameChannels(kind);
+            var cache = frozen[(int)kind];
+            return cache.Count == 0 ? 0 : cache.At(cache.Count - 1).Channels;
+        }
+        bool Recognized(ScopeChannel key)
+        {
+            if (key.IsReference) return references != null && key.Index >= 0 && key.Index < MotorHost.ReferenceHistory.Names.Length;
+            if (key.IsCanFeedback) return feedback != null && key.Index >= 0 && key.Index < MotorHost.CanFeedbackHistory.Names.Length;
+            return key.Kind == FrameKind.Fast && key.Index >= 0 && key.Index < ChannelCount(key.Kind);
+        }
+        internal IDataObject BeginChannelDrag(ScopeChannel key)
+        {
+            EndDrag();
+            if (!Recognized(key)) return null;
+            dragged = key;
+            var data = new DataObject();
+            data.SetData(dragFormat, false, key.ToString());
+            return data;
+        }
+
+        void EndDrag() { dragged = null; Canvas.EndPreview(); }
+
+        void RegisterDropSurface(Control control)
+        {
+            control.AllowDrop = true;
+            control.DragEnter += TrackDrop;
+            control.DragOver += TrackDrop;
+            control.DragLeave += delegate { Canvas.EndPreview(); };
+            control.DragDrop += CommitDrop;
+            foreach (Control child in control.Controls) RegisterDropSurface(child);
+        }
+
+        bool CanDrop(DragEventArgs e, Point at)
+        {
+            return dragged.HasValue && Canvas.ClientRectangle.Contains(at) && (e.AllowedEffect & DragDropEffects.Copy) != 0 &&
+                   e.Data != null && e.Data.GetDataPresent(dragFormat, false) && Recognized(dragged.Value);
+        }
+        void TrackDrop(object sender, DragEventArgs e)
+        {
+            var at = Canvas.PointToClient(new Point(e.X, e.Y));
+            if (CanDrop(e, at)) {
+                e.Effect = DragDropEffects.Copy;
+                Canvas.Preview(at, Canvas.WindowAt(at));
+            } else {
+                e.Effect = DragDropEffects.None; Canvas.EndPreview();
+            }
+        }
+        void CommitDrop(object sender, DragEventArgs e)
+        {
+            var at = Canvas.PointToClient(new Point(e.X, e.Y));
+            try {
+                if (!CanDrop(e, at)) { e.Effect = DragDropEffects.None; return; }
+                e.Effect = DragDropEffects.Copy;
+                var key = dragged.Value;
+                var target = Canvas.WindowAt(at);
+                if (target != null && target.Chart.Stacked && !target.Chart.Series.Exists(delegate(ScopeSeries s) { return s.Signal.Equals(key); }))
+                    ChooseLane(key, target, at);
+                else BindChannel(key, target, at);
+            } finally { EndDrag(); }
+        }
+
+        void ChooseLane(ScopeChannel key, PlotWindow target, Point at)
+        {
+            if (LaneMenu != null) LaneMenu.Close();
+            var menu = new ContextMenuStrip();
+            LaneMenu = menu;
+            Action<int> add = delegate(int lane) {
+                if (!target.IsDisposed && windows.Contains(target)) BindChannel(key, target, at, lane);
+            };
+            menu.Items.Add("新开一栏", null, delegate { add(-1); });
+            menu.Items.Add(new ToolStripSeparator());
+            for (int i = 0; i < target.Chart.GroupCount; i++) {
+                int lane = i;
+                menu.Items.Add("加入第 " + (i + 1) + " 栏 · " + target.Chart.LaneTitle(i), null, delegate { add(lane); });
+            }
+            menu.Closed += delegate {
+                if (LaneMenu == menu) LaneMenu = null;
+                if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(menu.Dispose)); else menu.Dispose();
+            };
+            menu.Show(Canvas, at);
+        }
+
+        internal PlotWindow BindChannel(ScopeChannel key, PlotWindow target, Point at, int lane = -1)
+        {
+            if (!Recognized(key)) return null;
+            if (target == null) {
+                target = new PlotWindow(nextNumber++);
+                if (sync.Checked && windows.Count > 0) {
+                    target.Chart.FollowTime = windows[0].Chart.FollowTime;
+                    target.Chart.View.X = windows[0].Chart.View.X;
+                }
+                windows.Add(target); Canvas.Controls.Add(target);
+                Canvas.Place(target, Canvas.NewBounds(at));
+                target.CloseRequested += CloseWindow;
+                target.BindingsChanged += RefreshNow;
+                target.Chart.ViewChanged += ViewChanged;
+                target.Chart.AutoScaleRequested += RestoreAxis;
+                target.Chart.IsSampleRetained = delegate(ScopeSeries series, CurrentSample sample) {
+                    if (series.Signal.IsReference) return Paused ? Array.IndexOf(frozenReferences, sample) >= 0 : references != null && references.Contains(sample);
+                    if (series.Signal.IsCanFeedback) return Paused ? Array.IndexOf(frozenFeedback, sample) >= 0 : feedback != null && feedback.Contains(sample);
+                    return Paused ? frozen[(int)series.Signal.Kind].Contains(sample) : receiver.ContainsSample(series.Signal.Kind, sample);
+                };
+                target.Chart.SizeChanged += delegate { dirty = true; frameRevision++; };
+                RegisterDropSurface(target);
+            }
+            target.Bind(key, lane); active = target.Chart;
+            RefreshNow();
+            return target;
+        }
+
+        void CloseWindow(PlotWindow item)
+        {
+            Canvas.EndPreview();
+            windows.Remove(item);
+            if (active == item.Chart) active = null;
+            Canvas.Controls.Remove(item); item.Dispose(); Canvas.UpdateExtent(); Canvas.Invalidate();
+            RefreshNow();
+        }
+
+        internal void ClearLayout()
+        {
+            if (LaneMenu != null) LaneMenu.Close();
+            EndDrag();
+            foreach (var w in windows) { Canvas.Controls.Remove(w); w.Dispose(); }
+            windows.Clear(); active = null;
+            Canvas.UpdateExtent(); Canvas.Invalidate(); RefreshNow();
+        }
+
+        public void NewSource()
+        {
+            frozen = null; frozenReferences = frozenFeedback = new CurrentSample[0]; pause.Text = "暂停显示"; nextCatalog = 0;
+            ResetPages();
+        }
+
+        public void Clear()
+        {
+            receiver.ClearHistory();
+            if (Paused) FreezeCurrentData();
+            RefreshNow();
+        }
+
+        void FreezeCurrentData()
+        {
+            var snapshot = receiver.FrameSnapshots();
+            frozen = new CurrentHistory[3];
+            for (int i = 0; i < 3; i++) frozen[i] = new CurrentHistory(snapshot[i]);
+            frozenReferencesAllowed = !receiver.DisplayTime.Replay;
+            frozenReferences = references == null || !frozenReferencesAllowed ? new CurrentSample[0] : references.Snapshot(ReferenceOffset);
+            frozenFeedback = feedback == null || !frozenReferencesAllowed ? new CurrentSample[0] : feedback.Snapshot(ReferenceOffset);
+        }
+
+        public void SetPaused(bool value)
+        {
+            if (Paused == value) return;
+            if (value) FreezeCurrentData(); else frozen = null;
+            pause.Text = value ? "继续显示" : "暂停显示"; nextCatalog = 0;
+            RefreshNow();
+        }
+
+        void ViewChanged(CurrentPlot plot, PlotZoomRegion region)
+        {
+            active = plot;
+            if (region != PlotZoomRegion.YAxis) {
+                if (plot.IsPanning) plot.FollowTime = false;
+                if (sync.Checked) CopyTimeAxis(plot);
+            }
+            RefreshNow();
+        }
+
+        void RestoreAxis(CurrentPlot plot, PlotZoomRegion region)
+        {
+            active = plot;
+            if (region != PlotZoomRegion.YAxis) {
+                plot.FollowTime = true;
+                if (sync.Checked) CopyTimeAxis(plot);
+            }
+            RefreshNow();
+        }
+
+        void CopyTimeAxis(CurrentPlot plot)
+        {
+            foreach (var item in windows) {
+                item.Chart.View.X = plot.View.X;
+                item.Chart.FollowTime = plot.FollowTime;
+            }
+        }
+        void Align()
+        {
+            if (windows.Count == 0) return;
+            CopyTimeAxis(active ?? windows[0].Chart); RefreshNow();
+        }
+        public void Fit()
+        {
+            foreach (var w in windows) {
+                w.Chart.EndPan(); w.Chart.FollowTime = true; w.Chart.FitValues = true;
+            }
+            RefreshNow();
+        }
+        public void FollowLatest()
+        {
+            foreach (var item in windows) { item.Chart.EndPan(); item.Chart.FollowTime = true; }
+            RefreshNow();
+        }
+
+        void RefreshNow()
+        {
+            dirty = true; frameRevision++;
+            if (!Application.MessageLoop) RefreshData(); else RequestRefreshData();
+        }
+        public void RequestRefreshData() { if (!preparing && !IsDisposed) RefreshDataCore(false, Application.MessageLoop); }
+        public void RefreshData(bool allPlots = false)
+        { frameRevision++; RefreshDataCore(allPlots, false); }
+        void RefreshDataCore(bool allPlots, bool background)
+        {
+            int[] catalogCounts = null; double[] catalogTimes = null; CurrentSample[][] catalogRows = null;
+            if (background && !Paused && !receiver.TryPlotCatalog(out catalogCounts, out catalogTimes, out catalogRows)) return;
+            bool changed = dirty || allPlots;
+            double now = clock.Elapsed.TotalSeconds;
+            bool updateList = now >= nextCatalog || dirty;
+            for (int k = 0; k < 3; k++) {
+                FrameKind kind = (FrameKind)k;
+                int channels = catalogCounts == null ? ChannelCount(kind) : catalogCounts[k];
+                double latest = catalogTimes != null ? catalogTimes[k] : Paused ? frozen[k].Latest : receiver.FrameLatest(kind);
+                if (lastCounts[k] != channels || updateList) {
+                    CurrentSample[] row = catalogRows != null ? catalogRows[k] : Paused ? frozen[k].Recent(1) : receiver.RecentFrame(kind, 1);
+                    Browser.UpdateGroup(kind, channels, row.Length != 0 ? (CurrentSample?)row[0] : null);
+                }
+                changed |= lastTime[k] != latest || lastCounts[k] != channels;
+                lastTime[k] = latest; lastCounts[k] = channels;
+            }
+            if (updateList) nextCatalog = now + .25;
+            bool referenceAllowed = Paused ? frozenReferencesAllowed : !receiver.DisplayTime.Replay;
+            double referenceOffset = ReferenceOffset;
+            double referenceLatest = references == null || !referenceAllowed ? 0 : Paused
+                ? frozenReferences.Length == 0 ? 0 : frozenReferences[frozenReferences.Length - 1].Seconds
+                : references.Count == 0 ? 0 : references.Latest - referenceOffset;
+            if (references != null) {
+                if (!Paused && referenceAllowed && references.Revision != lastReferenceRevision &&
+                    windows.Exists(delegate(PlotWindow w) { return w.Chart.Series.Exists(delegate(ScopeSeries s) { return s.Signal.IsReference; }); })) changed = true;
+                if (!Paused) lastReferenceRevision = references.Revision;
+                if (updateList || changed) Browser.UpdateReferences(!referenceAllowed ? null : Paused
+                    ? frozenReferences.Length == 0 ? (CurrentSample?)null : frozenReferences[frozenReferences.Length - 1] : references.Last);
+            }
+            double feedbackLatest = feedback == null || !referenceAllowed ? 0 : Paused
+                ? frozenFeedback.Length == 0 ? 0 : frozenFeedback[frozenFeedback.Length - 1].Seconds
+                : feedback.Count == 0 ? 0 : feedback.Latest - referenceOffset;
+            if (feedback != null) {
+                if (!Paused && referenceAllowed && feedback.Revision != lastFeedbackRevision &&
+                    windows.Exists(delegate(PlotWindow w) { return w.Chart.Series.Exists(delegate(ScopeSeries s) { return s.Signal.IsCanFeedback; }); })) changed = true;
+                if (!Paused) lastFeedbackRevision = feedback.Revision;
+                if (updateList || changed) Browser.UpdateFeedback(!referenceAllowed ? null : Paused
+                    ? frozenFeedback.Length == 0 ? (CurrentSample?)null : frozenFeedback[frozenFeedback.Length - 1] : feedback.Last);
+            }
+            if (!changed) return;
+            double latestBound = 0;
+            foreach (var w in windows) foreach (var series in w.Chart.Series)
+                latestBound = Math.Max(latestBound, series.Signal.IsReference ? referenceLatest : series.Signal.IsCanFeedback ? feedbackLatest : lastTime[(int)series.Signal.Kind]);
+            int lines = 0;
+            bool hasReference = false;
+            var frames = new List<SeriesFrame>();
+            foreach (var w in windows) {
+                var chart = w.Chart;
+                lines += chart.Series.Count;
+                if (!allPlots && IsHandleCreated && !Visible) continue;
+                if (chart.FollowTime && !chart.IsPanning) {
+                    double span = chart.View.X.Span, end = span;
+                    if (sync.Checked) end = Math.Max(end, latestBound);
+                    else foreach (var series in chart.Series) end = Math.Max(end, series.Signal.IsReference ? referenceLatest : series.Signal.IsCanFeedback ? feedbackLatest : lastTime[(int)series.Signal.Kind]);
+                    chart.View.X = new PlotAxisRange(end - span, end);
+                }
+                int pixels = Math.Max(100, chart.Width - 75);
+                foreach (var series in chart.Series) {
+                    var key = series.Signal;
+                    if (key.IsHostSignal) {
+                        hasReference = true;
+                        MotorHost.HostSignalHistory history = key.IsReference ? (MotorHost.HostSignalHistory)references : feedback;
+                        var referenceValues = !referenceAllowed || history == null ? new CurrentSample[0] : Paused
+                            ? MotorHost.HostSignalHistory.Slice(key.IsReference ? frozenReferences : frozenFeedback, chart.StartSeconds, chart.EndSeconds)
+                            : history.Range(chart.StartSeconds, chart.EndSeconds, referenceOffset);
+                        w.SetAvailability(series, referenceAllowed && referenceValues.Length > 0);
+                        if (background) frames.Add(new SeriesFrame { Chart = chart, Series = series, Values = referenceValues });
+                        else chart.SetSamples(series, referenceValues);
+                        continue;
+                    }
+                    w.SetAvailability(series, key.Index < lastCounts[(int)key.Kind]);
+                    if (background) {
+                        frames.Add(new SeriesFrame { Chart = chart, Series = series, Start = chart.StartSeconds, End = chart.EndSeconds,
+                            Pixels = pixels, Frozen = Paused ? frozen[(int)key.Kind] : null });
+                        continue;
+                    }
+                    var values = Paused ? frozen[(int)key.Kind].PlotSnapshot(chart.StartSeconds, chart.EndSeconds, pixels, key.Index)
+                        : receiver.PlotSnapshot(chart.StartSeconds, chart.EndSeconds, pixels, key.Index, key.Kind);
+                    chart.SetSamples(series, values);
+                }
+                if (!background) { chart.UpdateYRanges(); chart.Invalidate(); }
+            }
+            clearLayout.Enabled = windows.Count > 0;
+            summary.Text = (Paused ? "显示已暂停" : "实时视图") + " · " + PageName + "    " + windows.Count + " 张图  ·  " + lines + " 条曲线    |    采样时间 (s)";
+            if (hasReference) summary.Text += referenceAllowed ? receiver.DisplayTime.Anchored
+                ? " · CAN 信号按首包到达近似对齐" : " · CAN 信号使用电脑收发经过时间" : " · 历史回放不叠加实时 CAN 信号";
+            dirty = false;
+            if (background && frames.Count > 0) PrepareSeries(frames, frameRevision);
+        }
+
+        async void PrepareSeries(List<SeriesFrame> frames, int revision)
+        {
+            preparing = true;
+            try {
+                await Task.Run(delegate {
+                    foreach (var frame in frames) {
+                        if (frame.Values != null) continue;
+                        var key = frame.Series.Signal;
+                        frame.Values = frame.Frozen != null ? frame.Frozen.PlotSnapshot(frame.Start, frame.End, frame.Pixels, key.Index)
+                            : receiver.PlotSnapshot(frame.Start, frame.End, frame.Pixels, key.Index, key.Kind);
+                    }
+                });
+                if (IsDisposed || Disposing) return;
+                if (revision != frameRevision) { dirty = true; return; }
+                var charts = new HashSet<CurrentPlot>();
+                foreach (var frame in frames) {
+                    if (frame.Chart.IsDisposed || !frame.Chart.Series.Contains(frame.Series)) continue;
+                    frame.Chart.SetSamples(frame.Series, frame.Values); charts.Add(frame.Chart);
+                }
+                foreach (var chart in charts) { chart.UpdateYRanges(); chart.Invalidate(); }
+            } catch (Exception ex) {
+                if (!IsDisposed && !Disposing) { dirty = true; summary.Text = "曲线刷新失败：" + ex.Message; }
+            } finally { preparing = false; }
+        }
+
+        public void SaveImage(string path)
+        {
+            RefreshData(true);
+            using (var bitmap = new Bitmap(Math.Max(1, Canvas.Width), Math.Max(1, Canvas.Height))) {
+                Canvas.DrawToBitmap(bitmap, Canvas.ClientRectangle);
+                bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (!installed) { Application.AddMessageFilter(this); installed = true; }
+        }
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (installed) { Application.RemoveMessageFilter(this); installed = false; }
+            base.OnHandleDestroyed(e);
+        }
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != 0x020A || !Visible || !IsHandleCreated) return false;
+            var form = FindForm(); var recipient = Control.FromChildHandle(m.HWnd);
+            if (form == null || !form.Enabled || recipient == null || recipient.FindForm() != form) return false;
+            long packed = m.LParam.ToInt64();
+            var screen = new Point(unchecked((short)packed), unchecked((short)(packed >> 16)));
+            var at = Canvas.PointToClient(screen);
+            if (!Canvas.ClientRectangle.Contains(at) || !Canvas.IsVisiblePoint(screen)) return false;
+            var target = Canvas.WindowAt(at);
+            if (target == null) return false;
+            return target.Chart.ZoomAt(target.Chart.PointToClient(screen), unchecked((short)(m.WParam.ToInt64() >> 16)));
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (installed) { Application.RemoveMessageFilter(this); installed = false; }
+            base.Dispose(disposing);
+        }
+    }
+}

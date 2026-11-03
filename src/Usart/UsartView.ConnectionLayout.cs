@@ -1,0 +1,92 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace PhaseCurrentHost
+{
+    public sealed partial class UsartView
+    {
+        readonly Button captureSettings = new MotorHost.UiButton { Text = "采集设置", Name = "UsartCaptureSettings", Visible = false };
+        readonly Panel captureSettingsPanel = new Panel { BackColor = Color.White };
+        readonly ToolStripDropDown captureSettingsPopup = new ToolStripDropDown { AutoSize = false, Padding = new Padding(1) };
+        ToolStripControlHost captureSettingsHost;
+        bool arrangingConnection, connectionSettingsCollapsed;
+        internal bool ConnectionSettingsCollapsed { get { return connectionSettingsCollapsed; } }
+        internal ToolStripDropDown CaptureSettingsPopup { get { return captureSettingsPopup; } }
+        internal Control CaptureSettingsSurface { get { return captureSettingsPanel; } }
+
+        static int FieldGroupWidth(Control group)
+        {
+            if (group == null) return 0;
+            int width = group.Padding.Horizontal + group.Margin.Horizontal;
+            foreach (Control child in group.Controls) width += child.Width + child.Margin.Horizontal;
+            return width;
+        }
+        static int OccupiedWidth(Control control) { return control.Width + control.Margin.Horizontal; }
+        int LogicOptionsWidth()
+        {
+            int width = OccupiedWidth(logicChannelLabel) + OccupiedWidth(logicChannelField) + OccupiedWidth(logicInvert);
+            if (SourceKind == InputSource.LogicUsb) width += OccupiedWidth(logicRateLabel) + OccupiedWidth(logicRate.Parent);
+            else width += captureClock.GetPreferredSize(Size.Empty).Width + captureClock.Margin.Horizontal;
+            return width;
+        }
+        void InitializeConnectionLayout()
+        {
+            commonOptions.AutoSizeMode = logicOptions.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            CurveView.AddButton(ConnectionBar, captureSettings);
+            ConnectionBar.Controls.SetChildIndex(captureSettings, ConnectionBar.Controls.IndexOf(connect));
+            captureSettingsPanel.Font = Font;
+            captureSettingsHost = new ToolStripControlHost(captureSettingsPanel) { AutoSize = false, Margin = Padding.Empty, Padding = Padding.Empty };
+            captureSettingsPopup.Items.Add(captureSettingsHost);
+            captureSettingsPopup.Renderer = new ToolStripProfessionalRenderer { RoundedEdges = false };
+            captureSettings.Click += delegate {
+                LayoutCaptureSettings();
+                captureSettingsPopup.Show(captureSettings, new Point(0, captureSettings.Height));
+                captureSettingsPanel.PerformLayout(); logicOptions.PerformLayout();
+            };
+            ConnectionBar.SizeChanged += delegate { UpdateConnectionLayout(); };
+        }
+        void LayoutCaptureSettings()
+        {
+            int pad = (int)Math.Round(8 * DeviceDpi / 96f), row = (int)Math.Round(34 * DeviceDpi / 96f);
+            int width = Math.Max(FieldGroupWidth(sampleRateField), LogicOptionsWidth()) + pad * 2;
+            captureSettingsPanel.Size = new Size(width, row * 2 + pad * 2);
+            sampleRateField.Location = new Point(pad, pad);
+            logicOptions.Location = new Point(pad, pad + row);
+            sampleRateField.PerformLayout(); logicOptions.PerformLayout();
+            captureSettingsHost.Size = captureSettingsPanel.Size;
+            captureSettingsPopup.Size = new Size(width + captureSettingsPopup.Padding.Horizontal,
+                captureSettingsPanel.Height + captureSettingsPopup.Padding.Vertical);
+        }
+        void UpdateConnectionLayout()
+        {
+            if (arrangingConnection || captureSettingsHost == null || ConnectionBar.ClientSize.Width < 1) return;
+            bool logic = SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile;
+            int fullWidth = OccupiedWidth(source.Parent) + CommonOptionsWidth + LogicOptionsWidth() +
+                OccupiedWidth(connect) + OccupiedWidth(record) + ConnectionBar.Padding.Horizontal + 4;
+            bool collapse = logic && fullWidth > ConnectionBar.ClientSize.Width;
+            if (collapse == connectionSettingsCollapsed) {
+                captureSettings.Visible = collapse;
+                return;
+            }
+            arrangingConnection = true;
+            ConnectionBar.SuspendLayout(); commonOptions.SuspendLayout();
+            try {
+                captureSettingsPopup.Close();
+                if (collapse) {
+                    captureSettingsPanel.Controls.Add(sampleRateField); captureSettingsPanel.Controls.Add(logicOptions);
+                    LayoutCaptureSettings();
+                } else {
+                    commonOptions.Controls.Add(sampleRateField);
+                    ConnectionBar.Controls.Add(logicOptions);
+                    ConnectionBar.Controls.SetChildIndex(logicOptions, ConnectionBar.Controls.IndexOf(captureSettings));
+                }
+                connectionSettingsCollapsed = collapse;
+                captureSettings.Visible = collapse;
+            } finally {
+                commonOptions.ResumeLayout(true); ConnectionBar.ResumeLayout(true);
+                arrangingConnection = false;
+            }
+        }
+    }
+}

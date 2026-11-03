@@ -1,0 +1,18 @@
+# 来源与许可证状态
+
+本项目尚未指定整体开源许可证。上传准备没有自动添加 MIT、Apache 或其他授权声明。
+
+## DSLogic 传输参考
+
+`native/dslogic-usb` 的 USB 传输布局、协议常量及采集流程参考用户提供的 `motor-data-analyzer/dsview-cap-rs`。提供的参考目录和当前 Cargo 包声明中未找到独立 LICENSE/COPYING 文件，来源说明见 [native/REFERENCE.md](native/REFERENCE.md)。公开分发前，维护者需确认这部分参考代码的授权及项目整体许可证。
+
+另参考 DreamSourceLab DSView 的设备控制流程，保留源码和说明中的来源链接；此仓库未打包 DSView 程序、USB 驱动、设备固件或 FPGA 镜像。
+
+## Rust 依赖
+
+| 直接依赖 | 锁定版本 | 上游声明许可证 | 上游 |
+|---|---|---|---|
+| nusb | 0.2.3 | Apache-2.0 OR MIT | https://github.com/kevinmehall/nusb |
+| tokio | 1.52.3 | MIT | https://github.com/tokio-rs/tokio |
+
+完整依赖版本见 `native/Cargo.lock`。源码包包含本项目源文件和锁文件，不包含 Cargo 下载的依赖源码；若后续发布静态链接的桥接二进制，需要随发行包保留实际依赖的许可声明。

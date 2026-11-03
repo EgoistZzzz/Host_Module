@@ -1,0 +1,29 @@
+name: Prepare portable ZIP
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and test application and bridge
+        shell: powershell
+        run: |
+          & ./BuildAll.ps1 -Test -Package
+      - name: Save portable package for review
+        uses: actions/upload-artifact@v7
+        with:
+          name: Host_Module-windows-x64
+          path: |
+            dist/Host_Module-windows-x64.zip
+            dist/Host_Module-windows-x64.sha256
+          if-no-files-found: error
+          retention-days: 14

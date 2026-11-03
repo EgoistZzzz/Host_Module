@@ -1,0 +1,316 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+using PhaseCurrentHost;
+using MotorHost;
+
+public static class ScopePlotTests
+{
+    static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+    static CurrentSample Sample(double time, uint index, float value)
+    {
+        return new CurrentSample { Seconds = time, Index = index, Segment = 1, Kind = FrameKind.Fast,
+            ChannelCount = 1, RawValues = new[] { value }, RawOffset = 0 };
+    }
+    static bool HasColor(Bitmap bitmap, Point location, Color expected)
+    {
+        for (int y = Math.Max(0, location.Y - 3); y <= Math.Min(bitmap.Height - 1, location.Y + 3); y++)
+            for (int x = Math.Max(0, location.X - 3); x <= Math.Min(bitmap.Width - 1, location.X + 3); x++) {
+                Color actual = bitmap.GetPixel(x, y);
+                if (Math.Abs(actual.R - expected.R) < 45 && Math.Abs(actual.G - expected.G) < 45 && Math.Abs(actual.B - expected.B) < 45) return true;
+            }
+        return false;
+    }
+    public static void Run(Action<string, Action> test)
+    {
+        test("CAN feedback identity, validated values, gaps, bounded history and independent scope source", delegate {
+            var history = new CanFeedbackHistory();
+            var value = new Feedback { Profile = MotorProfile.P125, Mode = 3, Position = 10, Speed = 2, Iq = -.5f };
+            history.Add(100, value); history.Add(100.02, value);
+            Check(history.Count == 2 && history.Last.Value.Value(0) == 10 && history.Last.Value.Value(2) == -.5f, "feedback mapping");
+            value.Speed = float.NaN; history.Add(100.03, value); Check(history.Count == 2, "nonfinite feedback accepted");
+            value.Speed = 3; history.Add(101, value); Check(history.Last.Value.BreakBefore, "feedback gap joined");
+            Check(!ScopeChannel.Feedback(1).Equals(ScopeChannel.Reference(1)) &&
+                !ScopeChannel.Feedback(1).Equals(new ScopeChannel(FrameKind.Fast, 1)), "CAN/CH/reference collision");
+            using (var receiver = new Receiver()) using (var view = new CurveView(receiver)) {
+                view.AttachFeedback(history); view.RefreshData();
+                var window = view.BindChannel(ScopeChannel.Feedback(1), null, new Point(10, 10));
+                window.DefaultSeconds = 2; window.RestoreDefault(); view.RefreshData();
+                Check(view.Browser.FeedbackCount == 3 && window.Chart.Series[0].Samples.Length == 3 &&
+                    window.Chart.Series[0].Samples[2].Value(1) == 3, "feedback needs USART connection or mapping changed");
+                view.SetPaused(true); view.RefreshData();
+                value.Speed = 4; history.Add(101.02, value); view.RefreshData();
+                Check(window.Chart.Series[0].Samples.Length == 3, "feedback pause did not freeze");
+                view.SetPaused(false); view.RefreshData(); Check(window.Chart.Series[0].Samples.Length == 4, "feedback resume stale");
+            }
+            var old = history.Last.Value;
+            for (int i = 0; i < CanFeedbackHistory.Capacity + 2; i++) history.Add(102 + i * .001, value);
+            Check(history.Count == CanFeedbackHistory.Capacity && !history.Contains(old), "feedback retention unbounded");
+        });
+        test("successful CAN reference history separates signed targets from limits and stops with a gap", delegate {
+            var history = new ReferenceHistory();
+            history.Add(100, new MotionCommand(1, MotionMode.Speed, -2, 1, 1.5f, 0, 50));
+            var speed = history.Last.Value;
+            Check(speed.Value(1) == -2 && speed.Value(4) == 1.5f && float.IsNaN(speed.Value(0)) &&
+                float.IsNaN(speed.Value(2)) && float.IsNaN(speed.Value(3)), "speed reference/limit mapping");
+            history.End(100.2); Check(float.IsNaN(history.Last.Value.Value(1)), "stop invented a zero target");
+            history.Add(100.4, new MotionCommand(1, MotionMode.Position, 30, 3, .8f, 0, 50));
+            var position = history.Last.Value;
+            Check(position.BreakBefore && position.Value(0) == 30 && position.Value(3) == 3 &&
+                position.Value(4) == .8f && float.IsNaN(position.Value(1)), "position mapping/segment gap");
+            history.End(100.5);
+            history.Add(100.6, new MotionCommand(1, MotionMode.Current, -.5f, 1, 1, 0, 50));
+            Check(history.Last.Value.Value(2) == -.5f && float.IsNaN(history.Last.Value.Value(4)), "current target became a limit");
+            int count = history.Count; history.Add(99, new MotionCommand(1, MotionMode.Speed, 1, 1, 1, 0, 50));
+            Check(history.Count == count, "accepted backward host time");
+        });
+        test("reference projections retain predecessor and stop boundaries without fabricating sample times", delegate {
+            var history = new ReferenceHistory();
+            var command = new MotionCommand(1, MotionMode.Speed, 2, 1, 1, 0, 50);
+            history.Add(100, command); history.Add(101, command); history.End(102);
+            var range = history.Range(.5, 1.5, 100);
+            Check(range.Length == 3 && range[0].Seconds == 0 && range[1].Seconds == 1 &&
+                range[2].Seconds == 2 && float.IsNaN(range[2].Value(1)), "lost boundary or invented .5 sample");
+            Check(history.Contains(range[0]), "projected actual reference not retained");
+            var frozen = history.Snapshot(100);
+            history.Clear();
+            Check(!history.Contains(range[0]) && ReferenceHistory.Slice(frozen, .5, 1.5).Length == 3, "clear altered frozen references");
+            var anchor = new ScopeTimeAnchor(false, 100, .02);
+            Check(anchor.Anchored && Math.Abs(anchor.Offset - 99.98) < 1e-10 && new ScopeTimeAnchor(true).Replay, "host/sample clock mapping");
+        });
+        test("reference history bounds full-rate storage and evicts old annotation identity", delegate {
+            var history = new ReferenceHistory();
+            var command = new MotionCommand(1, MotionMode.Speed, 2, 1, 1, 0, 200);
+            history.Add(100, command); var first = history.Last.Value;
+            for (int i = 1; i < 25000; i++) history.Add(100 + i * .005, command);
+            Check(history.Count <= ReferenceHistory.Capacity && !history.Contains(first) &&
+                history.Contains(history.Last.Value), "unbounded history or stale annotation");
+            history.Add(300, command); Check(history.Range(0, 1000, 0)[0].Seconds >= 180, "retention was ignored");
+        });
+        test("reference steps hold actual sent values and leave stop gaps without interpolation markers", delegate {
+            using (var plot = new CurrentPlot()) {
+                plot.Size = new Size(900, 380);
+                var series = new ScopeSeries(ScopeChannel.Reference(1), Color.Blue); plot.Series.Add(series);
+                var history = new ReferenceHistory();
+                history.Add(100, new MotionCommand(1, MotionMode.Speed, 1, 1, 1, 0, 50));
+                history.Add(101, new MotionCommand(1, MotionMode.Speed, 3, 1, 1, 0, 50)); history.End(101.25);
+                plot.SetSamples(series, history.Range(0, 1.5, 100));
+                plot.View.X = new PhaseCurrentHost.PlotAxisRange(0, 1.5); plot.View.Y = new PhaseCurrentHost.PlotAxisRange(0, 4);
+                Func<double, float, Point> point = delegate(double time, float value) {
+                    Point location;
+                    plot.TryGetSampleLocation(series, new CurrentSample { Seconds = time, ChannelCount = 5,
+                        RawValues = new[] { float.NaN, value, float.NaN, float.NaN, float.NaN } }, out location);
+                    return location;
+                };
+                using (var bitmap = new Bitmap(plot.Width, plot.Height))
+                using (var graphics = Graphics.FromImage(bitmap)) {
+                    plot.Render(graphics, plot.ClientRectangle);
+                    Check(HasColor(bitmap, point(.5, 1), Color.Blue) && !HasColor(bitmap, point(.5, 2), Color.Blue) &&
+                        !HasColor(bitmap, point(1.4, 3), Color.Blue), "reference was interpolated or continued past stop");
+                }
+                Check(!plot.SelectPointAt(point(.5, 1)) && plot.SelectPointAt(point(1, 3)) &&
+                    plot.Annotations[0].Sample.Seconds == 1, "step line was treated as a transmitted sample");
+                plot.View.X = new PhaseCurrentHost.PlotAxisRange(.2, .8);
+                plot.UpdateYRanges(); Check(plot.View.Y.Minimum < 1 && plot.View.Y.Maximum > 1, "held predecessor missing from auto Y");
+            }
+        });
+        test("reference scope works before USART connects and never overlays current CAN on historical replay", delegate {
+            using (var receiver = new Receiver())
+            using (var scope = new CurveView(receiver)) {
+                var history = new ReferenceHistory(); scope.AttachReferences(history);
+                var feedback = new CanFeedbackHistory(); scope.AttachFeedback(feedback);
+                double now = HostTime.Now;
+                history.Add(now, new MotionCommand(1, MotionMode.Speed, 2, 1, 1, 0, 50));
+                feedback.Add(now + .001, new Feedback { Profile = MotorProfile.P125, Mode = 4, Position = 1, Speed = 2, Iq = 3 });
+                var window = scope.BindChannel(ScopeChannel.Reference(1), null, Point.Empty);
+                var feedbackWindow = scope.BindChannel(ScopeChannel.Feedback(1), null, Point.Empty);
+                Check(window != null && window.Chart.Series[0].Samples.Length == 1 && scope.Browser.Count(FrameKind.Fast) == 0,
+                    "reference requires a physical USART connection");
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                typeof(Receiver).GetField("replaying", flags).SetValue(receiver, true);
+                var frame = WireProtocol.EncodeCurrent(0, delegate(int row, int channel) { return channel + row; });
+                double before = HostTime.Now;
+                typeof(Receiver).GetMethod("Feed", flags).Invoke(receiver, new object[] { frame, frame.Length });
+                var anchor = receiver.DisplayTime;
+                Check(anchor.Replay && anchor.Anchored && anchor.HostSeconds >= before && anchor.HostSeconds <= HostTime.Now &&
+                    Math.Abs(anchor.SampleSeconds - .00155) < 1e-9, "first-packet arrival anchor");
+                frame = WireProtocol.EncodeCurrent(32, delegate(int row, int channel) { return channel + row; });
+                typeof(Receiver).GetMethod("Feed", flags).Invoke(receiver, new object[] { frame, frame.Length });
+                Check(object.ReferenceEquals(anchor, receiver.DisplayTime), "later packet shifted all reference timestamps");
+                scope.RefreshData();
+                Check(window.Chart.Series[0].Samples.Length == 0 && !window.Chart.Series[0].Available &&
+                    scope.Browser.Count(FrameKind.Fast) == 9 && history.Count == 1, "replay mixed live references or erased their history");
+                Check(feedbackWindow.Chart.Series[0].Samples.Length == 0 && !feedbackWindow.Chart.Series[0].Available && feedback.Count == 1,
+                    "replay mixed current CAN feedback or erased its history");
+                scope.BindChannel(new ScopeChannel(FrameKind.Fast, 0), window, Point.Empty);
+                Check(window.Chart.Series[1].Samples.Length > 0 && window.Chart.Series[1].Samples[0].Value(0) == 0,
+                    "reference replay isolation erased real channels");
+            }
+        });
+        test("reference catalog drag keeps CH identities and supports name or value without duplicate drag", delegate {
+            using (var browser = new ChannelBrowser()) {
+                browser.Size = new Size(190, 500); browser.EnableReferences(); browser.CreateControl();
+                browser.UpdateGroup(FrameKind.Fast, 2, null); browser.PerformLayout();
+                var tree = (TreeView)browser.Controls.Find("CanReferenceSignals", true)[0];
+                Check(tree.Nodes.Count == 5 && browser.Count(FrameKind.Fast) == 2 &&
+                    !((ScopeChannel)tree.Nodes[1].Tag).Equals(new ScopeChannel(FrameKind.Fast, 1)), "reference/CH identity collision");
+                int drags = 0; ScopeChannel received = new ScopeChannel();
+                browser.DragSignal += delegate(ScopeChannel key, Control source) { drags++; received = key; Check(source == tree, "wrong source"); };
+                var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                var node = tree.Nodes[1]; int y = node.Bounds.Top + node.Bounds.Height / 2;
+                typeof(Control).GetMethod("OnMouseDown", flags).Invoke(tree, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 10, y, 0) });
+                typeof(TreeView).GetMethod("OnItemDrag", flags).Invoke(tree, new object[] { new ItemDragEventArgs(MouseButtons.Left, node) });
+                typeof(TreeView).GetMethod("OnItemDrag", flags).Invoke(tree, new object[] { new ItemDragEventArgs(MouseButtons.Left, node) });
+                Check(drags == 1 && received.Equals(ScopeChannel.Reference(1)), "duplicate or wrong reference drag");
+                typeof(Control).GetMethod("OnMouseDown", flags).Invoke(tree, new object[] { new MouseEventArgs(MouseButtons.Left, 1, tree.Width - 8, y, 0) });
+                typeof(Control).GetMethod("OnMouseMove", flags).Invoke(tree, new object[] { new MouseEventArgs(MouseButtons.Left, 0, tree.Width - 40, y, 0) });
+                Check(drags == 2 && received.IsReference, "value side cannot drag");
+            }
+        });
+        test("scope sub-millisecond line and markers use one transform at normal and enlarged sizes", delegate {
+            using (var plot = new CurrentPlot()) {
+                var series = new ScopeSeries(new ScopeChannel(FrameKind.Fast, 0), Color.FromArgb(38, 101, 212));
+                plot.Series.Add(series);
+                var samples = new[] { Sample(97.34705, 1, 0), Sample(97.3473, 2, 1), Sample(97.34755, 3, 0) };
+                plot.SetSamples(series, samples);
+                plot.View.X = new PhaseCurrentHost.PlotAxisRange(97.347, 97.3476);
+                plot.View.Y = new PhaseCurrentHost.PlotAxisRange(-.2, 1.2);
+                foreach (Size size in new[] { new Size(500, 270), new Size(1100, 570) }) {
+                    plot.Size = size; Point a = Point.Empty, b = Point.Empty, c = Point.Empty;
+                    Check(plot.TryGetSampleLocation(series, samples[0], out a) && plot.TryGetSampleLocation(series, samples[1], out b) &&
+                        plot.TryGetSampleLocation(series, samples[2], out c), "sample projection missing");
+                    using (var bitmap = new Bitmap(size.Width, size.Height))
+                    using (Graphics g = Graphics.FromImage(bitmap)) {
+                        plot.Render(g, plot.ClientRectangle);
+                        Check(HasColor(bitmap, new Point((a.X + b.X) / 2, (a.Y + b.Y) / 2), series.Color) &&
+                            HasColor(bitmap, new Point((b.X + c.X) / 2, (b.Y + c.Y) / 2), series.Color), "line diverges from sample positions under 1 ms");
+                    }
+                }
+            }
+        });
+        test("scope multi-point cards toggle independently and retain an exact data corner through four drag quadrants and resize", delegate {
+            using (var plot = new CurrentPlot()) {
+                plot.Size = new Size(960, 480);
+                var series = new ScopeSeries(new ScopeChannel(FrameKind.Fast, 0), Color.Blue); plot.Series.Add(series);
+                var samples = new[] { Sample(.25, 1, .1f), Sample(.5, 2, 0), Sample(.75, 3, -.1f) };
+                plot.SetSamples(series, samples); plot.View.X = new PhaseCurrentHost.PlotAxisRange(0, 1); plot.View.Y = new PhaseCurrentHost.PlotAxisRange(-1, 1);
+                Point first = Point.Empty, middle = Point.Empty;
+                Check(plot.TryGetSampleLocation(series, samples[0], out first) && plot.TryGetSampleLocation(series, samples[1], out middle), "missing point");
+                Check(plot.SelectPointAt(first) && plot.SelectPointAt(middle) && plot.Annotations.Length == 2, "multi-select replaced a card");
+                plot.SelectPointAt(first); Check(plot.Annotations.Length == 1, "toggle removed another card");
+                foreach (Size offset in new[] { new Size(65, -60), new Size(65, 60), new Size(-65, -60), new Size(-65, 60) }) {
+                    RectangleF box = plot.AnnotationBounds(0);
+                    Point hit = Point.Round(new PointF(box.Left + box.Width / 2, box.Top + box.Height / 2));
+                    Check(plot.BeginAnnotationDrag(hit) && plot.DragAnnotationTo(middle + offset), "card drag did not start");
+                    plot.EndPan();
+                    var selected = plot.Annotations[0];
+                    Check(selected.Sample.Equals(samples[1]) && selected.Quadrant == PlotAnnotation.Direction(middle, middle + offset), "drag changed data or quadrant");
+                    box = plot.AnnotationBounds(0);
+                    Check(Math.Min(Math.Abs(box.Left - middle.X), Math.Abs(box.Right - middle.X)) <= 1 &&
+                        Math.Min(Math.Abs(box.Top - middle.Y), Math.Abs(box.Bottom - middle.Y)) <= 1, "card corner detached");
+                }
+                plot.Size = new Size(1100, 620);
+                plot.TryGetSampleLocation(series, samples[1], out middle);
+                RectangleF resized = plot.AnnotationBounds(0);
+                Check(Math.Min(Math.Abs(resized.Left - middle.X), Math.Abs(resized.Right - middle.X)) <= 1 &&
+                    Math.Min(Math.Abs(resized.Top - middle.Y), Math.Abs(resized.Bottom - middle.Y)) <= 1 && !plot.IsDraggingAnnotation, "resize detached card");
+                plot.ClearSelections(); Check(plot.Annotations.Length == 0 && !plot.Capture && series.Samples.Length == 3, "clear changed samples or capture");
+            }
+        });
+        test("scope annotations survive display decimation and expire when source history evicts the sample", delegate {
+            using (var plot = new CurrentPlot()) {
+                plot.Size = new Size(800, 400);
+                var series = new ScopeSeries(new ScopeChannel(FrameKind.Fast, 0), Color.Blue); plot.Series.Add(series);
+                var sample = Sample(.5, 1, .2f); plot.SetSamples(series, new[] { sample });
+                plot.View.X = new PhaseCurrentHost.PlotAxisRange(0, 1);
+                Point at; plot.TryGetSampleLocation(series, sample, out at); plot.SelectPointAt(at);
+                bool retained = true; plot.IsSampleRetained = delegate { return retained; };
+                plot.SetSamples(series, new CurrentSample[0]);
+                Check(plot.Annotations.Length == 1, "display decimation deleted a retained point");
+                retained = false; plot.SetSamples(series, new CurrentSample[0]);
+                Check(plot.Annotations.Length == 0, "evicted point remained");
+            }
+        });
+        test("scope stacked lanes have independent Y ranges, colors, and one X axis and default span per window", delegate {
+            using (var window = new PlotWindow(1))
+            using (var other = new PlotWindow(2)) {
+                window.Size = new Size(800, 600);
+                var a = window.Bind(new ScopeChannel(FrameKind.Fast, 0));
+                var b = window.Bind(new ScopeChannel(FrameKind.Fast, 1));
+                var left = new CurrentSample { Seconds = .05, Index = 1, Segment = 1, ChannelCount = 2, RawValues = new float[] { 1, 1000 } };
+                window.Chart.SetSamples(a, new[] { left }); window.Chart.SetSamples(b, new[] { left });
+                window.ApplySettings(.1, true, false, new PhaseCurrentHost.PlotAxisRange(0, .1),
+                    new[] { new PhaseCurrentHost.PlotAxisRange(-2, 2), new PhaseCurrentHost.PlotAxisRange(900, 1100) }, new[] { false, false });
+                var first = window.Chart.LaneBounds(0); var last = window.Chart.LaneBounds(1);
+                Check(first.Left == last.Left && first.Width == last.Width && first.Bottom < last.Top && window.Chart.LaneCount == 2, "stacked X bounds mismatch");
+                Point ap, bp; Check(window.Chart.TryGetSampleLocation(a, left, out ap) && window.Chart.TryGetSampleLocation(b, left, out bp) && ap.X == bp.X && ap.Y < bp.Y, "lane projection");
+                window.SetSeriesColor(a, Color.Red);
+                Check(a.Color == Color.Red && window.Legend.Items[0].ForeColor == Color.Red && b.Color != Color.Red, "per-series color changed another curve");
+                window.RestoreDefault();
+                Check(window.Chart.FollowTime && window.Chart.FitValues && Math.Abs(window.Chart.View.X.Span - .1) < 1e-12 &&
+                    other.DefaultSeconds == .5, "default restore changed another window");
+                bool rejected = false;
+                try { window.ApplySettings(double.NaN, false, false, window.Chart.View.X, new[] { window.Chart.View.Y }, new[] { true }); }
+                catch (ArgumentException) { rejected = true; }
+                Check(rejected && window.DefaultSeconds == .1 && window.Chart.Stacked, "invalid settings partially applied");
+            }
+        });
+        test("scope grouped lanes overlay on one Y axis, share manual ranges and compact empty lanes", delegate {
+            using (var window = new PlotWindow(1)) {
+                window.Size = new Size(900, 550);
+                var a = window.Bind(new ScopeChannel(FrameKind.Fast, 0));
+                var b = window.Bind(new ScopeChannel(FrameKind.Fast, 1));
+                var c = window.Bind(new ScopeChannel(FrameKind.Fast, 2), 0);
+                var sample = new CurrentSample { Seconds = .2, Index = 4, Segment = 1, ChannelCount = 3, RawValues = new float[] { -2, 80, 5 } };
+                foreach (var series in window.Chart.Series) window.Chart.SetSamples(series, new[] { sample });
+                window.Chart.Stacked = true; window.Chart.UpdateYRanges();
+                Check(window.Chart.GroupCount == 2 && c.Lane == a.Lane && b.Lane == 1, "wrong grouping");
+                Check(a.Y.Minimum < -2 && a.Y.Maximum > 5 && c.Y.Minimum == a.Y.Minimum && b.Y.Minimum > 70, "auto Y does not union lane members");
+                window.Chart.SetYRange(a, new PhaseCurrentHost.PlotAxisRange(-10, 10), false);
+                Check(c.Y.Minimum == -10 && !c.AutoY && b.AutoY, "manual Y not shared within lane");
+                Point ap, cp;
+                Check(window.Chart.TryGetSampleLocation(a, sample, out ap) && window.Chart.TryGetSampleLocation(c, sample, out cp) && ap.X == cp.X && ap.Y > cp.Y, "shared lane projection");
+                Check(window.Bind(c.Signal, 1) == c && c.Lane == 0 && window.Chart.Series.Count == 3, "duplicate moved or copied");
+                window.Chart.RemoveSeries(a);
+                Check(window.Chart.GroupCount == 2 && c.Lane == 0, "nonempty lane was removed");
+                window.Chart.RemoveSeries(c);
+                Check(window.Chart.GroupCount == 1 && b.Lane == 0 && b.AutoY, "empty lane not compacted");
+            }
+        });
+        test("UI statistics and plot catalog never wait for a busy acquisition cache", delegate {
+            using (var receiver = new Receiver())
+            using (var ready = new System.Threading.ManualResetEventSlim())
+            using (var release = new System.Threading.ManualResetEventSlim()) {
+                var gate = typeof(Receiver).GetField("gate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(receiver);
+                var thread = new System.Threading.Thread(delegate() {
+                    lock (gate) { ready.Set(); release.Wait(3000); }
+                }) { IsBackground = true };
+                thread.Start(); Check(ready.Wait(2000), "lock worker did not start");
+                try {
+                    ReceiverStats stats; int[] counts; double[] latest; CurrentSample[][] rows;
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    Check(!receiver.TryStats(out stats) && !receiver.TryPlotCatalog(out counts, out latest, out rows), "UI waited for a busy cache");
+                    Check(watch.ElapsedMilliseconds < 200, "nonblocking reads stalled");
+                } finally { release.Set(); thread.Join(); }
+                ReceiverStats after; Check(receiver.TryStats(out after) && after.Samples == 0, "cache not readable after release");
+            }
+        });
+        test("recording statistics repaint serial and DSLogic counters without resizing or relaying out the page", delegate {
+            using (var parent = new TableLayoutPanel { Size = new Size(800, 600), RowCount = 1, ColumnCount = 1 })
+            using (var stats = new ReceiveStatistics()) {
+                parent.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                parent.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                parent.Controls.Add(stats, 0, 0); parent.CreateControl(); parent.PerformLayout();
+                Rectangle bounds = stats.Bounds; int layouts = 0;
+                parent.Layout += delegate { layouts++; };
+                for (int i = 0; i < 12; i++) {
+                    stats.UpdateStatus(new ReceiverStats { Source = "DSLogic simulation", State = "接收中", LogicInput = i % 2 == 0,
+                        FastChannels = 9, Rate = 20000, Samples = 10000 + i * 20000, Bytes = 100000 + i * 730000,
+                        LogicSamples = 1000000 + i * 1000000, UartFalseStarts = i, UartFramingErrors = i });
+                    using (var image = new Bitmap(stats.Width, stats.Height)) stats.DrawToBitmap(image, stats.ClientRectangle);
+                }
+                Check(layouts == 0 && stats.Bounds == bounds, "counter updates caused a layout or height oscillation");
+            }
+        });
+    }
+}
