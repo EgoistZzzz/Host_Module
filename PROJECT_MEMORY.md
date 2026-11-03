@@ -78,6 +78,7 @@
 - 截至上述日期，本地干净源码测试为 108 CAN + 139 USART = 247 项，以及 3 项 Rust 测试；完整 UI/样式及便携启动已有离线证据。
 - 一键构建在含空格目录验证，含 C# only、固定 Rust 目标、离线模式、失败退出、文件占用和完整日志。
 - 测试数量只是该日期快照，接续工作要读实际源码和运行结果。GitHub 云端以 Actions 的实际日志为准。
+- 首次源码上传后，[Windows offline build](https://github.com/EgoistZzzz/Host_Module/actions/runs/41637125092) 的 C#、Rust 两个任务均成功；保留原仓库 Initial commit。后续修改仍应查看对应提交的最新 Actions 结果，不继承这次结论。
 - 这些是离线/模拟/合成 DSL/BIN 证据，不继承其他 Host 工程的实机验收。
 - 当前仍需独立实机验证；原位置不到位、零点返回失败、故障复位缺失等不能宣称已解决。
 - dist 包含可检查 ZIP/校验值/审计 JSON；tests/results/latest 为本地精简结果；archive 保留校验后的历史。它们不会随 Git 源码提交。
