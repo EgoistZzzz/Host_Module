@@ -6,7 +6,7 @@
 
 **只想使用**：从仓库 Releases 下载 `Host_Module-windows-x64.zip`，完整解压后双击 `MotorHost.exe`，无需安装开发工具。便携包包含 DSLogic 桥接；系统仍需 .NET Framework 4.8，连接硬件时需相应驱动。见 [便携版使用说明](docs/QUICKSTART.md)。
 
-**需要开发**：clone 源码后双击 `Start.cmd`，缺少主程序或桥接时会自动构建 C# 和 Rust 后启动。完整开发环境需要 .NET Framework 4.8、Rust stable MSVC 和 Visual C++/Windows SDK；只用 CAN、USART 串口、模拟和文件回放时，可运行 `Start.cmd -CsOnly`。Git 源码仓库不提交编译后的 EXE。详见 [一键构建说明](docs/BUILD.md)。
+**需要开发**：克隆源码后双击 `Start.cmd`，缺少主程序或桥接时会自动构建 C# 和 Rust 后启动。完整开发环境需要 .NET Framework 4.8、Rust stable MSVC 和 Visual C++/Windows SDK；只用 CAN、USART 串口、模拟和文件回放时，可运行 `Start.cmd -CsOnly`。Git 源码仓库不提交编译后的 EXE。详见 [一键构建说明](docs/BUILD.md)。
 
 **一键完整构建**：双击 `Build.cmd`，自动检查环境、编译两种语言、运行离线测试并生成源码包和便携包。构建日志保存在 `dist/build-logs`。
 
@@ -52,17 +52,17 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1 -Test
 .\MotorHost.exe --ui-smoke 'tests\results\full-check'
 ```
 
-这些自检使用模拟和本地回放，不打开真实串口或 USB。本地已有验收结果位于 `tests/results/latest`，运行结果由 Git 忽略；开发与验证约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。实机链路与电机行为需单独验收。
+这些自检使用模拟和本地回放，不打开真实串口或 USB。运行结果保存在本地 `tests/results/`，不随源码提交；开发与验证约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。实机链路与电机行为需单独验收。
 
 ## 目录
 
 | 路径 | 内容 |
 |---|---|
 | `src/` | 当前 C# 源码和离线界面自检 |
-| `tests/` | 测试源码、固定输入和最新验收结果 |
-| `native/`、`tools/DSLogicBridge.exe` | DSLogic 桥接源码和运行依赖 |
+| `tests/` | 测试源码和固定输入；运行结果保存在本地 |
+| `native/` | DSLogic 桥接源码；构建后生成 `tools/DSLogicBridge.exe` |
 | `docs/` | 协议入口与历史参考 |
 | `logs/`、`records/` | 运行日志与录波，按需生成 |
-| `archive/` | 已校验的旧备份、过程文件与历史日志归档 |
+| `archive/` | 本地历史归档，不随源码提交 |
 
-GitHub 上传步骤和可检查的源码包见 [上传说明](docs/GITHUB.md)。唯一完整项目记忆统一保存在 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)；AGENTS.md 只作开发入口。本地历史归档、日志和录波保留在本机。项目许可证尚未指定，第三方来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+源码打包和发布方法见 [发布说明](docs/GITHUB.md)，项目架构与开发约定见 [项目记忆](PROJECT_MEMORY.md)。项目整体许可证尚未指定，DSLogic 参考模块的授权状态仍待确认；详情见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -23,6 +23,7 @@
 - 构建依赖 .NET Framework 4.8、Rust stable MSVC、C++/Windows SDK；脚本检查并提示，不自动安装 SDK、改系统 PATH 或强杀进程。
 - 构建日志和状态 JSON 在 dist/build-logs。失败返回错误，不继续后续打包；已验证 C#/Rust 编译失败时旧 ZIP 保留。
 - 源码放 Git，完整便携包放 Releases。日志、录波、配置、编译缓存、历史归档和测试过程不提交。
+- 用户计划后续公开仓库：README 和发行说明面向外部使用者，不写死当前可见性；修改说明不代表更改仓库可见性。公开分发前须确认项目整体许可证和 DSLogic 参考模块授权，见 THIRD_PARTY_NOTICES。
 - 用户要求使用正式 Release：v0.1.0 已改为正式且最新版本，附件不变。不要仅因“初版”自行标为预发布；在发行说明中如实保留离线/模拟与实机验收范围。发布记录见 https://github.com/EgoistZzzz/Host_Module/releases/tag/v0.1.0 。
 - 用户要求项目记忆随仓库提交，并统一到本文；原长版 AGENTS/HANDOFF 已保存在本机校验归档。整体许可证未指定，DSLogic 参考授权状态保留在 THIRD_PARTY_NOTICES；不要擅自补 MIT 授权。
 

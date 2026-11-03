@@ -1,4 +1,4 @@
-# GitHub 上传准备
+# GitHub 构建与发布
 
 ## 给使用者和开发者的两种入口
 
@@ -19,7 +19,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildAll.ps1 -Test -Pa
 
 同一流程也生成源码 ZIP，并写入 `dist/build-logs`。双击 `Build.cmd` 等价于上述完整命令；具体选项见 [构建说明](BUILD.md)。
 
-在确定许可证和参考模块授权后，可把 ZIP 和 `.sha256` 作为 Release 的附件上传。`.github/workflows/portable-package.yml` 也支持手动运行构建并下载包供检查；该工作流不自动发布 Release。
+维护者可将 ZIP 和 `.sha256` 作为 Release 附件上传。公开分发前应确认项目整体许可证及参考模块授权，现状见 [来源与许可证状态](../THIRD_PARTY_NOTICES.md)。`.github/workflows/portable-package.yml` 支持手动构建并下载包供检查；该工作流不自动发布 Release。
 
 ## 文件范围
 
@@ -37,7 +37,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Prepare-GitHub.p
 
 解压源码包后可在任意工作目录构建。包内 `SOURCE-MANIFEST.json` 用于核对内容，Git 默认忽略该生成文件。ZIP 本身不能代替 GitHub 网页中展开的源码树；建仓库时提交解压后的文件。
 
-## 首次提交
+## 提交更新
 
 目标仓库为 `https://github.com/EgoistZzzz/Host_Module`。维护者在已有 clone 的源码目录提交更新前，检查 [来源与许可证状态](../THIRD_PARTY_NOTICES.md)，然后执行：
 
@@ -55,4 +55,4 @@ git push origin main
 
 `.github/workflows/build.yml` 在 Windows 执行 C# 离线测试及 Rust 桥接测试/构建。构建日志作为 Actions 工件保存；不会自动发布 Release、操作真实硬件或修改电机固件。
 
-工作流用法依据官方 [checkout](https://github.com/actions/checkout)、[upload-artifact](https://github.com/actions/upload-artifact) 和 [Windows runner 软件清单](https://github.com/actions/runner-images/blob/main/images/windows/Windows2022-Readme.md)。配置的云端运行结果需在实际仓库创建后确认。
+工作流用法依据官方 [checkout](https://github.com/actions/checkout)、[upload-artifact](https://github.com/actions/upload-artifact) 和 [Windows runner 软件清单](https://github.com/actions/runner-images/blob/main/images/windows/Windows2022-Readme.md)。各次构建的实际结果请查看对应提交的 Actions 记录。
