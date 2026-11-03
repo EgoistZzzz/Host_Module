@@ -6,7 +6,7 @@
 
 `native/dslogic-usb` 的 USB 传输布局、协议常量及采集流程参考用户提供的 `motor-data-analyzer/dsview-cap-rs`。提供的参考目录和当前 Cargo 包声明中未找到独立 LICENSE/COPYING 文件，来源说明见 [native/REFERENCE.md](native/REFERENCE.md)。公开分发前，维护者需确认这部分参考代码的授权及项目整体许可证。
 
-另参考 DreamSourceLab DSView 的设备控制流程，保留源码和说明中的来源链接；此仓库未打包 DSView 程序、USB 驱动、设备固件或 FPGA 镜像。
+另参考 DreamSourceLab 的 [DSView GitHub 仓库](https://github.com/DreamSourceLab/DSView)及其 [dsl.c 设备控制实现](https://github.com/DreamSourceLab/DSView/blob/master/libsigrok4DSL/hardware/DSL/dsl.c)。DSView 仓库标注 GPL-3.0；具体文件的许可和本项目分发义务仍需核对。上面用户提供的 `motor-data-analyzer/dsview-cap-rs` 是另一份参考，其授权不能由 DSView 的许可证替代。此仓库未打包 DSView 程序、USB 驱动、设备固件或 FPGA 镜像。
 
 ## Rust 依赖
 

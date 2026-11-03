@@ -3,6 +3,8 @@
 Source supplied by the user: the `dsview-cap-rs` transport module of `motor-data-analyzer`.
 Read/copy date: 2026-10-29. The original directory was not modified. Task-level SHA256 snapshots are kept in the delivery evidence directory.
 
+Device-control procedures were also referenced from [DreamSourceLab/DSView](https://github.com/DreamSourceLab/DSView), a separate upstream project. See `../THIRD_PARTY_NOTICES.md` for the distinction and license status.
+
 `dslogic-usb` contains the reference transport's arm setting layout, constants, USB register/control format, device checks, and asynchronous queued bulk capture. It does not contain the motor analyzer GUI, Manchester decoder, SWO decoder, ITM schema, or motor-control code.
 
 Local changes:
