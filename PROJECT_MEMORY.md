@@ -24,7 +24,7 @@
 - 构建日志和状态 JSON 在 dist/build-logs。失败返回错误，不继续后续打包；已验证 C#/Rust 编译失败时旧 ZIP 保留。
 - 源码放 Git，完整便携包放 Releases。日志、录波、配置、编译缓存、历史归档和测试过程不提交。
 - 用户计划后续公开仓库：README 和发行说明面向外部使用者，不写死当前可见性；修改说明不代表更改仓库可见性。公开分发前须确认项目整体许可证和 DSLogic 参考模块授权，见 THIRD_PARTY_NOTICES。
-- 用户要求使用正式 Release：v0.1.0 已改为正式且最新版本，附件不变。不要仅因“初版”自行标为预发布；在发行说明中如实保留离线/模拟与实机验收范围。发布记录见 https://github.com/EgoistZzzz/Host_Module/releases/tag/v0.1.0 。
+- 用户要求使用正式 Release：v0.1.0 已改为正式版本，2026-11-04 波特率校正发布为最新正式版本 [v0.1.1](https://github.com/EgoistZzzz/Host_Module/releases/tag/v0.1.1)。不要仅因“初版”自行标为预发布；发行说明须如实保留离线/模拟与实机验收范围。
 - 用户要求项目记忆随仓库提交，并统一到本文；原长版 AGENTS/HANDOFF 已保存在本机校验归档。整体许可证未指定，DSLogic 参考授权状态保留在 THIRD_PARTY_NOTICES；不要擅自补 MIT 授权。
 
 ## CAN 控制约定
@@ -80,7 +80,7 @@
 
 ## 证据与限制
 
-- 2026-11-04 波特率修正工作副本已通过 108 CAN + 148 USART = 256 项 C# 离线测试，新增 9 项覆盖库分频量化、16/8 倍物理波形、分块、CRC/停止位、Receiver DSL/元数据及设置界面。模块与样式 UI smoke 均通过，设置窗口及记录页已检查截图；证据见 tests/results/baud-correction-20261104-140715。Rust 未修改、未重测；此前 3 项 Rust 测试和便携证据仍为历史记录。实机未连接验收。
+- 2026-11-04 波特率修正通过 108 CAN + 148 USART = 256 项 C# 离线测试，新增测试覆盖库分频量化、16/8 倍合成波形、分块、CRC/停止位、Receiver DSL/元数据及设置界面。模块与样式 UI smoke 均通过，设置窗口及记录页已检查截图；证据见 tests/results/baud-correction-20261104-140715。v0.1.1 独立目录构建复测 256 项 C# 和 3 项 Rust 测试通过，便携包样式 UI smoke 通过。实机未连接验收。
 - 一键构建在含空格目录验证，含 C# only、固定 Rust 目标、离线模式、失败退出、文件占用和完整日志。
 - 测试数量只是该日期快照，接续工作要读实际源码和运行结果。GitHub 云端以 Actions 的实际日志为准。
 - 首次源码上传后，[Windows offline build](https://github.com/EgoistZzzz/Host_Module/actions/runs/41637125092) 的 C#、Rust 两个任务均成功；保留原仓库 Initial commit。后续修改仍应查看对应提交的最新 Actions 结果，不继承这次结论。
