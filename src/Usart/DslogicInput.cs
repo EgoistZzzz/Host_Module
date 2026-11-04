@@ -17,19 +17,36 @@ namespace PhaseCurrentHost
         public long SampleRate = 100000000;
         public bool Invert;
         public string CaptureFile;
-        public DslogicSettings Copy() { return (DslogicSettings)MemberwiseClone(); }
+        public UartBaudSettings BaudCorrection = new UartBaudSettings();
+        public double DecodeBaud { get { return BaudCorrection.Resolve(Baud); } }
+        public DslogicSettings Copy()
+        {
+            var copy = (DslogicSettings)MemberwiseClone(); copy.BaudCorrection = BaudCorrection.Copy(); return copy;
+        }
+        public string BaudMetadata
+        {
+            get {
+                var c = CultureInfo.InvariantCulture;
+                return "uart_decode_baud=" + DecodeBaud.ToString("R", c) + "\r\nuart_baud_correction=" + BaudCorrection.Mode +
+                    "\r\nuart_baud_error_percent=" + ((DecodeBaud / Baud - 1) * 100).ToString("R", c) +
+                    "\r\nuart_mcu_clock_hz=" + (BaudCorrection.Mode == UartBaudMode.Gd32Divider ? BaudCorrection.ClockHz : 0) +
+                    "\r\nuart_mcu_oversampling=" + (BaudCorrection.Mode == UartBaudMode.Gd32Divider ? BaudCorrection.Oversampling : 0);
+            }
+        }
         public void Validate()
         {
             if (Channel < 0 || Channel > 15) throw new ArgumentException("DSLogic 通道为 D0..D15。");
             if (CaptureFile == null && SampleRate != 100000000 && SampleRate != 250000000 && SampleRate != 500000000)
                 throw new ArgumentException("初版实时模式支持 100 / 250 / 500 MS/s。");
-            if (Baud < 1200 || Baud > WireProtocol.MaximumBaudRate || SampleRate < Baud * 8L || SampleRate > 1000000000L)
-                throw new ArgumentException("逻辑采样率须至少为 UART 波特率的 8 倍；12M UART 可用 100 MS/s，实际接收仍需检查 CRC。");
+            double actual = DecodeBaud;
+            if (SampleRate < actual * 8 || SampleRate > 1000000000L)
+                throw new ArgumentException("逻辑采样率须至少为实际解码波特率的 8 倍。当前目标 " + Baud + "，解码 " + actual.ToString("0.###", CultureInfo.InvariantCulture) + " bit/s；请调整采样率或核对波特率校正参数。");
         }
         public string Description
         {
             get { return (CaptureFile == null ? "DSLogic USB" : "DSLogic .dsl：" + Path.GetFileName(CaptureFile)) +
-                " · D" + Channel + " · " + (SampleRate / 1000000.0).ToString("0.###", CultureInfo.InvariantCulture) + " MS/s · UART " + Baud + " / 8N1" + (Invert ? " · 反相" : "") +
+                " · D" + Channel + " · " + (SampleRate / 1000000.0).ToString("0.###", CultureInfo.InvariantCulture) + " MS/s · UART " + Baud + " / 8N1" +
+                (BaudCorrection.Mode == UartBaudMode.Nominal ? "" : " · 解码 " + DecodeBaud.ToString("0.###", CultureInfo.InvariantCulture) + " · " + BaudCorrection.Description) + (Invert ? " · 反相" : "") +
                 (CaptureFile == null ? " · 门限 " + ThresholdText : ""); }
         }
     }

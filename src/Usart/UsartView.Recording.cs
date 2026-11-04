@@ -59,10 +59,10 @@ namespace PhaseCurrentHost
             recordingLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 57)); recordingLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 43));
             recordingLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             recordingLayout.Controls.Add(receiveStatistics, 0, 0);
-            var files = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = Color.White,
+            var files = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, BackColor = Color.White,
                 Padding = new Padding(16), Margin = new Padding(10, 0, 0, 0) };
             files.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (int height in new[] { 30, 82, 124, 42, 33 }) files.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+            foreach (int height in new[] { 30, 82, 124, 42, 42, 33 }) files.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             files.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             files.Controls.Add(Heading("录波与文件"), 0, 0);
             recordStatus.Dock = DockStyle.Fill; recordStatus.AutoSize = false; recordStatus.AutoEllipsis = true; recordStatus.Margin = Padding.Empty;
@@ -83,9 +83,14 @@ namespace PhaseCurrentHost
             timeBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 132)); timeBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             var timeButton = new MotorHost.UiButton { Text = "时间轴设置", Dock = DockStyle.Fill, Margin = new Padding(3) };
             timeButton.Click += delegate { EditTimeAxis(); }; timeBar.Controls.Add(timeButton, 0, 0); timeBar.Controls.Add(timeSettingsNote, 1, 0);
-            UpdateTimeSettingsNote(); files.Controls.Add(timeBar, 0, 3); files.Controls.Add(Heading("连接说明"), 0, 4);
+            UpdateTimeSettingsNote(); files.Controls.Add(timeBar, 0, 3);
+            var baudBar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            baudBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130)); baudBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            var baudButton = new MotorHost.UiButton { Text = "波特率校正", Name = "BaudCorrectionSettings", Dock = DockStyle.Fill, Margin = new Padding(3) };
+            baudButton.Click += delegate { EditBaudCorrection(); }; baudBar.Controls.Add(baudButton, 0, 0); baudBar.Controls.Add(baudSettingsNote, 1, 0);
+            UpdateBaudSettingsNote(); files.Controls.Add(baudBar, 0, 4); files.Controls.Add(Heading("连接说明"), 0, 5);
             modeNote.AutoSize = false; modeNote.MaximumSize = Size.Empty; modeNote.Margin = Padding.Empty; modeNote.Dock = DockStyle.Fill;
-            files.Controls.Add(modeNote, 0, 5); recordingLayout.Controls.Add(files, 1, 0);
+            files.Controls.Add(modeNote, 0, 6); recordingLayout.Controls.Add(files, 1, 0);
             return recordingLayout;
         }
         static void AddRecordAction(TableLayoutPanel root, int index, string text, EventHandler action)

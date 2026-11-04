@@ -32,10 +32,13 @@ namespace PhaseCurrentHost
         public int LogicChannel;
         public string LogicTransport;
         public string LogicLevel;
+        public double LogicDecodeBaud;
+        public string LogicBaudDetails;
         public double ExpectedBytesPerSecond { get { return ProtocolByteRate > 0 ? ProtocolByteRate : Samples > 0 ? Rate * ValidBytes / Samples : WireProtocol.MinimumBytesPerSecond(Rate); } }
         public double AverageBytesPerSecond { get { return DurationSeconds > 0 ? Bytes / DurationSeconds : 0; } }
         public double AverageSamplesPerSecond { get { return DurationSeconds > 0 ? Samples / DurationSeconds : 0; } }
         public double LineUsagePercent { get { return Baud > 0 ? ExpectedBytesPerSecond * 10 / Baud * 100 : 0; } }
+        public double DecodeLineUsagePercent { get { double actual = LogicInput ? LogicDecodeBaud : Baud; return actual > 0 ? ExpectedBytesPerSecond * 1000 / actual : 0; } }
         public string ValidationStatus
         {
             get
@@ -103,7 +106,8 @@ namespace PhaseCurrentHost
                 "\r\nlogic_samples=" + LogicSamples + "\r\nlogic_packed_bytes=" + LogicPackedBytes + "\r\nuart_stop_bit_errors=" + UartFramingErrors +
                 "\r\nuart_false_starts=" + UartFalseStarts + "\r\nlogic_transport=" + LogicTransport +
                 "\r\nlogic_level=" + LogicLevel +
-                "\r\nrecord_layer=" + (LogicInput ? "uart_decoded_bytes_not_logic_samples" : "received_bytes");
+                "\r\nrecord_layer=" + (LogicInput ? "uart_decoded_bytes_not_logic_samples" : "received_bytes") +
+                (LogicInput ? "\r\n" + LogicBaudDetails + "\r\nactual_line_usage_percent=" + DecodeLineUsagePercent.ToString("F2", c) : "");
         }
     }
 
@@ -185,8 +189,8 @@ namespace PhaseCurrentHost
         void AcceptBlock(CurrentBlock b)
         {
             // 分层帧分别按 1/2/200 个控制周期解算；温度和角度不能流入三相电流曲线。
-            if (!replaying && selectedBaud < parser.ExpectedBytesPerSecond(rate) * 10)
-                throw new InvalidDataException("实际帧格式的总数据量超过所选波特率容量；当前固件请使用 12000000 / 8N1。");
+            if (!replaying && (logicSettings == null ? selectedBaud : logicSettings.DecodeBaud) < parser.ExpectedBytesPerSecond(rate) * 10)
+                throw new InvalidDataException(logicSettings == null ? "实际帧格式的总数据量超过所选波特率容量；当前固件请使用 12000000 / 8N1。" : "实际帧格式的总数据量超过当前接收速率容量；请核对板端波特率及 DSLogic 校正参数。");
             if (b.Kind == FrameKind.Medium && mediumHistory == null) mediumHistory = new CurrentHistory(600000);
             if (b.Kind == FrameKind.Slow && slowHistory == null) slowHistory = new CurrentHistory(6000);
             CurrentHistory destination = b.Kind == FrameKind.Fast ? history : b.Kind == FrameKind.Medium ? mediumHistory : slowHistory;
@@ -203,7 +207,7 @@ namespace PhaseCurrentHost
                 if (logic != null)
                 {
                     InitDiagnostics();
-                    var decoder = new LogicUartDecoder(logic.SampleRate, logic.Baud, logic.Invert);
+                    var decoder = new LogicUartDecoder(logic.SampleRate, logic.DecodeBaud, logic.Invert);
                     Action<byte[], int, long> receive = delegate(byte[] packed, int length, long valid) {
                         decoder.Feed(packed, length, valid, Feed);
                         lock (gate) { logicSamples = decoder.Samples; logicPackedBytes += length; uartFramingErrors = decoder.FramingErrors; uartFalseStarts = decoder.FalseStarts;
@@ -359,7 +363,7 @@ namespace PhaseCurrentHost
                 recorder = new RawRecorder(path, "source=" + source + "\r\nnominal_sample_rate=" + rate.ToString("R", CultureInfo.InvariantCulture) +
                     "\r\n" + timerSettings.Summary() +
                     "\r\nprotocol=" + WireProtocol.Description + "\r\nrecord=raw_received_bytes_including_noise\r\nrecord_layer=" + (logicSettings == null ? "serial_bytes" : "uart_decoded_bytes_not_logic_samples") +
-                    "\r\nsequence_forward_gap_limit_seconds=10\r\nstatistics_scope=whole_connection\r\nstart_received_bytes=" + parser.Bytes);
+                    "\r\nsequence_forward_gap_limit_seconds=10\r\nstatistics_scope=whole_connection\r\nstart_received_bytes=" + parser.Bytes + (logicSettings == null ? "" : "\r\n" + logicSettings.BaudMetadata));
                 lastRecordPath = path; lastRecordError = null; lastRecordDropped = lastRecordWritten = 0;
             }
         }
@@ -401,6 +405,7 @@ namespace PhaseCurrentHost
                 TimeAxis = timerSettings.Enabled ? "TIMER CH" + timerSettings.Channel + " · " + (timerSettings.CountDown ? "固定下数段" : "固定上数段") : "名义采样序号",
                 TimerCorrected = sequence.TimerCorrected, TimerFallback = sequence.TimerFallback,
                 LogicInput = logicSettings != null, LogicSampleRate = logicSettings == null ? 0 : logicSettings.SampleRate, LogicChannel = logicSettings == null ? 0 : logicSettings.Channel,
+                LogicDecodeBaud = logicSettings == null ? 0 : logicSettings.DecodeBaud, LogicBaudDetails = logicSettings == null ? null : logicSettings.BaudMetadata,
                 LogicSamples = logicSamples, LogicPackedBytes = logicPackedBytes, UartFramingErrors = uartFramingErrors, UartFalseStarts = uartFalseStarts, LogicTransport = logicTransport, LogicLevel = logicLevel,
                 DurationSeconds = running ? watch.Elapsed.TotalSeconds - started : duration,
                 Bytes = parser.Bytes, Blocks = parser.Blocks, Samples = parser.Samples, ValidBytes = parser.ValidBytes, ProtocolVersion = parser.LastVersion, ProtocolKind = parser.LastKind,

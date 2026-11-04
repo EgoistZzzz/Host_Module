@@ -219,7 +219,7 @@ namespace PhaseCurrentHost
                 if (SourceKind == InputSource.Replay) { Replay(); return; }
                 int speed; if (!int.TryParse(baud.Text, out speed) || speed < 1200 || speed > WireProtocol.MaximumBaudRate) throw new ArgumentException("请填写 1200..15000000 的波特率，并与板端一致。");
                 if (SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile) {
-                    var settings = new DslogicSettings { Baud = speed, Channel = (int)logicChannel.Value, SampleRate = long.Parse(logicRate.Text, CultureInfo.InvariantCulture) * 1000000, Invert = logicInvert.Checked };
+                    var settings = new DslogicSettings { Baud = speed, Channel = (int)logicChannel.Value, SampleRate = long.Parse(logicRate.Text, CultureInfo.InvariantCulture) * 1000000, Invert = logicInvert.Checked, BaudCorrection = SelectedBaudSettings.Copy() };
                     if (SourceKind == InputSource.LogicFile) using (var dlg = new OpenFileDialog { Filter = "DSView 逻辑采集|*.dsl" }) {
                         if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return; settings.CaptureFile = dlg.FileName;
                     }
@@ -322,6 +322,7 @@ namespace PhaseCurrentHost
             ReceiverStats s;
             if (!Receiver.TryStats(out s)) return;
             bool locked = s.Running || busy;
+            UpdateBaudSettingsNote();
             if (previousSourceSelection != source.SelectedIndex) {
                 if (SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile) baud.Text = WireProtocol.DefaultBaudRate.ToString(CultureInfo.InvariantCulture);
                 previousSourceSelection = source.SelectedIndex;
@@ -363,10 +364,10 @@ namespace PhaseCurrentHost
             if (tabs.SelectedIndex == 3) {
                 string text = s.Diagnosis + "\r\n" + s.ProtocolFailure + "\r\n候选头：" + s.HeaderHex + "\r\n诊断日志：" + s.DiagnosticPath +
                     "\r\n会话平均：" + (s.AverageBytesPerSecond / 1000).ToString("F1") + " kB/s、" + s.AverageSamplesPerSecond.ToString("F0") + " 组/s" +
-                    "\r\n按当前编码估算 " + (s.ExpectedBytesPerSecond / 1000).ToString("F1") + " kB/s，线路占用 " + s.LineUsagePercent.ToString("F1") + "%" +
+                    "\r\n按当前编码估算 " + (s.ExpectedBytesPerSecond / 1000).ToString("F1") + " kB/s，线路占用 " + (s.LogicInput ? s.DecodeLineUsagePercent : s.LineUsagePercent).ToString("F1") + "%" +
                     "\r\n" + (s.DiagnosticError == null ? "下方为最近 512 字节 HEX / ASCII。" : s.DiagnosticError);
                 if (s.LogicInput) text += "\r\nDSLogic " + s.LogicSampleRate / 1000000 + " MS/s，D" + s.LogicChannel +
-                    "，逻辑样本 " + s.LogicSamples.ToString("N0") + "，停止位错 " + s.UartFramingErrors + "\r\n" + s.LogicTransport;
+                    "，实际解码 " + s.LogicDecodeBaud.ToString("0.###", CultureInfo.InvariantCulture) + " bit/s，逻辑样本 " + s.LogicSamples.ToString("N0") + "，停止位错 " + s.UartFramingErrors + "\r\n" + s.LogicTransport;
                 diagnosis.Text = text; rawBytes.Text = Receiver.RawPreview();
             }
             if (tabs.SelectedIndex == 4) receiveStatistics.UpdateStatus(s);

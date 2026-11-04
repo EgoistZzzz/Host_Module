@@ -20,10 +20,10 @@ namespace PhaseCurrentHost
         public long FalseStarts { get; private set; }
         public bool SawHigh { get; private set; }
         public bool SawLow { get; private set; }
-        public LogicUartDecoder(long logicRate, int baud, bool invert)
+        public LogicUartDecoder(long logicRate, double baud, bool invert)
         {
-            if (baud < 1200 || baud > WireProtocol.MaximumBaudRate || logicRate < baud * 8L || logicRate > 1000000000L)
-                throw new ArgumentException("逻辑采样率须至少为 UART 波特率的 8 倍，推荐 10 倍以上。");
+            if (double.IsNaN(baud) || double.IsInfinity(baud) || baud < 1200 || baud > UartBaudSettings.MaximumDecodeBaud || logicRate < baud * 8 || logicRate > 1000000000L)
+                throw new ArgumentException("逻辑采样率须至少为实际解码波特率的 8 倍，推荐 10 倍以上。");
             samplesPerBit = (double)logicRate / baud; inverted = invert;
         }
         public void Feed(byte[] data, int count, long validSamples, Action<byte[], int> accept)
