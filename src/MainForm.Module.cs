@@ -31,7 +31,9 @@ namespace MotorHost
             closing = true; Enabled = false; timer.Stop();
             // Request CAN stop immediately; wait for USART capture and recording to finish too.
             Task receiveShutdown = usart.ShutdownAsync();
-            try { await Task.WhenAll(receiveShutdown, Task.Run(delegate { worker.Dispose(); })); }
+            Task canShutdown = Task.Run(delegate { worker.Dispose(); });
+            SaveSessionSettings();
+            try { await Task.WhenAll(receiveShutdown, canShutdown); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "关闭接收与记录"); }
             finally { help.Dispose(); moduleCloseReady = true; Close(); }
         }
@@ -138,6 +140,7 @@ namespace MotorHost
         async Task VerifyDynamicChannelsUi(string output)
         {
             usart.ShowCurveTab();
+            usart.Curves.ClearLayout();
             usart.StartReplayFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tests", "data", "dynamic-channels-float32.bin"));
             await WaitFor(delegate { return !usart.Receiver.Stats().Running; }, "动态通道文件回放未结束");
             await Task.Delay(300); usart.TickUi(); var view = usart.Curves;
@@ -163,14 +166,17 @@ namespace MotorHost
             string singlePath = Path.Combine(output, "single-channel.bin"); File.WriteAllBytes(singlePath, single);
             usart.StartReplayFile(singlePath); await WaitFor(delegate { return !usart.Receiver.Stats().Running; }, "单通道回放未结束");
             await Task.Delay(300); usart.ShowCurveTab(); usart.TickUi();
-            ModuleCheck(view.Browser.Count(FrameKind.Fast) == 1 && view.Windows.Count == 0, "单通道回放未重置布局");
+            ModuleCheck(view.Browser.Count(FrameKind.Fast) == 1 && view.Windows.Count == 2 &&
+                view.Windows[0].Chart.Series[0].Signal.Index == 63 && !view.Windows[0].Chart.Series[0].Available,
+                "切换数据源时未保留布局或缺失通道未标记暂无");
+            view.ClearLayout();
             DropForSmoke(0, view.Canvas, new Point(10, 10));
             ModuleCheck(view.Windows.Count == 1 && view.Windows[0].Chart.Series[0].Signal.Index == 0, "单通道拖放失败");
             SaveScreenshot(Path.Combine(output, "channels-single.png"));
             ((ToolStripDropDownButton)view.Windows[0].Legend.Items[0]).DropDownItems[0].PerformClick();
             ModuleCheck(view.Windows.Count == 0 && view.Browser.Count(FrameKind.Fast) == 1, "移除最后一条曲线后应回到空画布");
             await Task.Run(delegate { usart.Receiver.Stop(); });
-            File.WriteAllText(Path.Combine(output, "dynamic-channels-ui.txt"), "PASS: 9 layouts/213 samples, catalog with 64 channels, drag CH0/CH8/CH63, exact CH63 raw value, 64-channel table and cache CSV, single-channel replay resets to an empty canvas, final legend removal. Offline fixtures only.");
+            File.WriteAllText(Path.Combine(output, "dynamic-channels-ui.txt"), "PASS: 9 layouts/213 samples, catalog with 64 channels, drag CH0/CH8/CH63, exact CH63 raw value, 64-channel table and cache CSV, single-channel replay retains bindings and marks missing CH63 unavailable, final legend removal. Offline fixtures only.");
         }
 
         public async Task RunModuleUiSmoke(string output)

@@ -31,7 +31,7 @@ namespace PhaseCurrentHost
         long lastReferenceRevision = -1;
         long lastFeedbackRevision = -1;
         CurrentPlot active;
-        bool installed, dirty = true;
+        bool installed, dirty = true, restoringLayout;
         int nextNumber = 1;
         double nextCatalog;
         int frameRevision;
@@ -112,7 +112,8 @@ namespace PhaseCurrentHost
                 try { origin.DoDragDrop(data, DragDropEffects.Copy); }
                 finally { EndDrag(); }
             };
-            VisibleChanged += delegate { dirty = true; };
+            VisibleChanged += delegate { dirty = true; QueueRestoreScroll(); };
+            HandleCreated += delegate { QueueRestoreScroll(); };
             RefreshData();
         }
 
@@ -211,9 +212,9 @@ namespace PhaseCurrentHost
             menu.Show(Canvas, at);
         }
 
-        internal PlotWindow BindChannel(ScopeChannel key, PlotWindow target, Point at, int lane = -1)
+        internal PlotWindow BindChannel(ScopeChannel key, PlotWindow target, Point at, int lane = -1, bool restoring = false)
         {
-            if (!Recognized(key)) return null;
+            if (!restoring && !Recognized(key)) return null;
             if (target == null) {
                 target = new PlotWindow(nextNumber++);
                 if (sync.Checked && windows.Count > 0) {
@@ -259,8 +260,15 @@ namespace PhaseCurrentHost
 
         public void NewSource()
         {
+            bool wasPaused = Paused;
             frozen = null; frozenReferences = frozenFeedback = new CurrentSample[0]; pause.Text = "暂停显示"; nextCatalog = 0;
-            ResetPages();
+            frameRevision++; dirty = true;
+            foreach (var page in pages) foreach (var window in page.Windows) {
+                window.Chart.ClearSelections();
+                foreach (var series in window.Chart.Series) window.Chart.SetSamples(series, new CurrentSample[0]);
+            }
+            if (wasPaused) { FreezeCurrentData(); pause.Text = "继续显示"; }
+            RefreshNow();
         }
 
         public void Clear()
@@ -336,6 +344,7 @@ namespace PhaseCurrentHost
         void RefreshNow()
         {
             dirty = true; frameRevision++;
+            if (restoringLayout) return;
             if (!Application.MessageLoop) RefreshData(); else RequestRefreshData();
         }
         public void RequestRefreshData() { if (!preparing && !IsDisposed) RefreshDataCore(false, Application.MessageLoop); }

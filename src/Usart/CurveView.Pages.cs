@@ -12,6 +12,8 @@ namespace PhaseCurrentHost
             internal readonly TabPage Tab;
             internal readonly PlotCanvas Canvas = new PlotCanvas();
             internal readonly List<PlotWindow> Windows = new List<PlotWindow>();
+            internal Point SavedScroll;
+            internal bool ScrollPending;
             internal ScopePage(string name)
             {
                 Tab = new TabPage(name) { Padding = Padding.Empty, BackColor = Color.White };
@@ -39,7 +41,7 @@ namespace PhaseCurrentHost
                 if (changingPages || pageTabs.SelectedIndex < 0) return;
                 if (LaneMenu != null) LaneMenu.Close();
                 EndDrag(); active = null; dirty = true; frameRevision++;
-                Canvas.UpdateExtent(); RefreshNow();
+                Canvas.UpdateExtent(); QueueRestoreScroll(); RefreshNow();
             };
             pageTabs.MouseDoubleClick += delegate(object sender, MouseEventArgs e) {
                 for (int i = 0; i < pageTabs.TabCount; i++)
@@ -60,6 +62,18 @@ namespace PhaseCurrentHost
                     if (pageTabs.GetTabRect(i).Contains(e.Location)) { pageTabs.SelectedIndex = i; menu.Show(pageTabs, e.Location); break; }
             };
             pageTabs.Disposed += delegate { menu.Dispose(); };
+        }
+
+        void QueueRestoreScroll()
+        {
+            if (!IsHandleCreated || !Visible || pages.Count == 0 || pageTabs.SelectedIndex < 0) return;
+            var page = CurrentPage;
+            if (!page.ScrollPending) return;
+            BeginInvoke(new MethodInvoker(delegate {
+                if (IsDisposed || !Visible || pageTabs.SelectedTab != page.Tab || !page.ScrollPending) return;
+                page.Canvas.UpdateExtent(); ((Panel)page.Tab.Controls[0]).AutoScrollPosition = page.SavedScroll;
+                page.ScrollPending = false;
+            }));
         }
 
         internal void AddPage(string name)
@@ -110,15 +124,6 @@ namespace PhaseCurrentHost
             try { pages.Remove(page); pageTabs.TabPages.Remove(page.Tab); page.Tab.Dispose(); }
             finally { changingPages = false; }
             pageTabs.SelectedIndex = Math.Min(index, pages.Count - 1); RefreshNow();
-        }
-        void ResetPages()
-        {
-            if (LaneMenu != null) LaneMenu.Close(); EndDrag(); frameRevision++;
-            foreach (var page in pages) {
-                foreach (var window in page.Windows) { page.Canvas.Controls.Remove(window); window.Dispose(); }
-                page.Windows.Clear(); page.Canvas.UpdateExtent(); page.Canvas.Invalidate();
-            }
-            active = null; nextNumber = 1; RefreshNow();
         }
     }
 }

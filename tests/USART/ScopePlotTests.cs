@@ -23,6 +23,57 @@ public static class ScopePlotTests
     }
     public static void Run(Action<string, Action> test)
     {
+        test("session restores disconnected device settings and multi-page plots before channels arrive", delegate {
+            string path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(ScopePlotTests).Assembly.Location), "motorhost-session-" + Guid.NewGuid().ToString("N") + ".ini");
+            try {
+                var input = new SessionSettings();
+                input.Set("can.motor", 1); input.Set("can.connection", 0); input.Set("can.port", "COM87"); input.Set("can.mode", 1);
+                input.Set("can.target", "3.5"); input.Set("can.duration", "0"); input.Set("canPlot.window", 60);
+                input.Set("usart.source", 1); input.Set("usart.port", "COM89"); input.Set("usart.baud", 12000000); input.Set("usart.sample", 20000);
+                input.Set("usart.logicChannel", 7); input.Set("usart.invert", true); input.Set("timer.channel", 3); input.Set("timer.clock", 200000000);
+                input.Set("timer.max", 4999); input.Set("timer.enabled", true); input.Set("baud.live.mode", 2); input.Set("baud.live.manual", 11800000);
+                input.Set("scope.pages", 2); input.Set("scope.selected", 1); input.Set("scope.p0.name", "电流"); input.Set("scope.p1.name", "反馈");
+                input.Set("scope.p0.windows", 1); input.Set("scope.p0.w0.series", 2); input.Set("scope.p0.w0.stacked", true);
+                input.Set("scope.p0.w0.s0.index", 19); input.Set("scope.p0.w0.s0.lane", 0); input.Set("scope.p0.w0.s0.color", Color.Red.ToArgb());
+                input.Set("scope.p0.w0.s0.autoY", false); input.Set("scope.p0.w0.s0.y0", -10); input.Set("scope.p0.w0.s0.y1", 10);
+                input.Set("scope.p0.w0.s1.source", 2); input.Set("scope.p0.w0.s1.index", 1); input.Set("scope.p0.w0.s1.lane", 1);
+                input.Set("scope.p0.w0.follow", false); input.Set("scope.p0.w0.x0", 2); input.Set("scope.p0.w0.x1", 3);
+                input.Save(path); var loaded = SessionSettings.Load(path);
+                using (var form = new MainForm(true)) {
+                    form.RestoreSession(loaded); var actual = new SessionSettings(); form.CaptureSession(actual);
+                    Check(actual.Text("can.port", "") == "COM87" && actual.Text("can.target", "") == "3.5", "CAN parameters lost");
+                    Check(actual.Int("usart.logicChannel", 0, 0, 15) == 7 && actual.Bool("usart.invert", false), "USART settings lost");
+                    Check(actual.Int("timer.channel", 0, 0, 63) == 3 && actual.Number("baud.live.manual", 0, 0, 50000000) == 11800000, "calibration lost");
+                    Check(actual.Int("scope.pages", 0, 0, 50) == 2 && actual.Text("scope.p1.name", "") == "反馈", "pages lost");
+                    Check(actual.Int("scope.p0.w0.series", 0, 0, 64) == 2 && actual.Int("scope.p0.w0.s0.index", 0, 0, 63) == 19, "unknown CH binding lost");
+                    Check(actual.Int("scope.p0.w0.s0.color", 0, int.MinValue, int.MaxValue) == Color.Red.ToArgb(), "color lost");
+                    Check(!actual.Bool("scope.p0.w0.s0.autoY", true) && actual.Number("scope.p0.w0.s0.y0", 0, -100, 100) == -10, "manual Y lost");
+                    Check(!actual.Bool("scope.p0.w0.follow", true) && actual.Number("scope.p0.w0.x0", 0, -100, 100) == 2, "manual X lost");
+                    var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    var usart = (UsartView)typeof(MainForm).GetField("usart", flags).GetValue(form);
+                    Check(!usart.Receiver.Stats().Running, "restore started acquisition");
+                    usart.Curves.NewSource(); var after = new SessionSettings(); form.CaptureSession(after);
+                    Check(after.Int("scope.p0.w0.series", 0, 0, 64) == 2, "connecting cleared restored layout");
+                    typeof(MainForm).GetField("sessionSettingsPath", flags).SetValue(form, path);
+                    form.ShowInTaskbar = false; form.Opacity = 0; form.Show(); form.Close();
+                    var deadline = DateTime.UtcNow.AddSeconds(10);
+                    while (!form.IsDisposed && DateTime.UtcNow < deadline) { Application.DoEvents(); System.Threading.Thread.Sleep(10); }
+                    Check(form.IsDisposed, "window did not finish close");
+                }
+                using (var reopened = new MainForm(true)) {
+                    reopened.RestoreSession(SessionSettings.Load(path)); var restored = new SessionSettings(); reopened.CaptureSession(restored);
+                    Check(restored.Text("can.port", "") == "COM87" && restored.Int("scope.p0.w0.series", 0, 0, 64) == 2, "close/reopen settings lost");
+                    var usart = (UsartView)typeof(MainForm).GetField("usart", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(reopened);
+                    Check(!usart.Receiver.Stats().Running, "reopening started acquisition");
+                    Check((SessionState)typeof(MainForm).GetField("state", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(reopened) == SessionState.Disconnected, "reopening connected CAN");
+                    usart.StartDemo();
+                    Check(usart.Receiver.Stats().Running, "simulated connection did not start");
+                    var connected = new SessionSettings(); reopened.CaptureSession(connected);
+                    Check(connected.Int("scope.p0.w0.series", 0, 0, 128) == 2, "simulated connection discarded layout");
+                    usart.ShutdownAsync().Wait(5000);
+                }
+            } finally { if (System.IO.File.Exists(path)) System.IO.File.Delete(path); }
+        });
         test("CAN feedback identity, validated values, gaps, bounded history and independent scope source", delegate {
             var history = new CanFeedbackHistory();
             var value = new Feedback { Profile = MotorProfile.P125, Mode = 3, Position = 10, Speed = 2, Iq = -.5f };

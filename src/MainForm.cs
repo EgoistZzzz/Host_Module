@@ -62,6 +62,7 @@ namespace MotorHost
             BuildLayout(); usart.Curves.AttachReferences(sentReferences); usart.Curves.AttachFeedback(canFeedback); RefreshPorts(); UpdatePreview(); UpdateControls();
             InitializeLoggingSwitches();
             ShowSentReference();
+            if (!isolatedLoggingPreferences) InitializeSessionSettings();
             timer.Interval = 80; timer.Tick += delegate { DrainEvents(); }; timer.Start();
             KeyDown += delegate(object sender, KeyEventArgs e)
             { if (e.KeyCode == Keys.Escape) { RequestStop(); e.Handled = true; } };
