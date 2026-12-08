@@ -87,6 +87,7 @@
 ## 证据与限制
 
 - 2026-12-08 上传前，以隔离源码副本执行 `BuildAll.ps1 -Test -Offline`：当前 121 项 CAN、149 项 USART 和 3 项 Rust 测试通过；`--ui-smoke` 覆盖协议选择与模拟升级，`--display-ui-smoke` 通过。记录位于 `tests/results/git-upload-20261208`；未打开真实串口/USB，未进行电机运动或固件烧录。
+- GitHub 提交 `870c9574994aa6217f86f102b4913d509da4afac` 对应的 [Windows offline build](https://github.com/EgoistZzzz/Host_Module/actions/runs/47987123852) 的 C# 与 Rust 任务均通过；这是云端离线构建，不是硬件验收。
 - 2026-12-08 协议与旧配置迁移的既有离线记录：`build-protocol.log` 记录 122 CAN、149 USART 测试通过，界面模拟记录位于 `tests/results/can-protocols-20261208`；当前界面自检还检查四种旧型号配置迁移。
 - 2026-12-04 版本识别的既有记录：8 套交付共 16 份 BIN/HEX 已识别，部分文件名与固件版本不同。针对当时一块实板的只读检查记录暂存区 .97、应用区 .96、`BOOT_ADDR0=0x08040000`，不能推广到其他设备，也不证明升级安装成功。
 - 2026-12-03 固件查询和升级分别有模拟测试记录；升级记录包含 115 CAN、149 USART 测试、完整模拟界面及 8 份 HEX 文件校验。版本查询、实际复位和升级安装仍需独立实机验证。
