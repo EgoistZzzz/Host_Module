@@ -71,11 +71,11 @@ namespace MotorHost
             VerifyIdInputStyleForSmoke(output);
             foreach (int width in new[] { 1440, 1280, 1100 }) {
                 ClientSize = new Size(width, width == 1440 ? 960 : width == 1280 ? 800 : 720);
-                foreach (int mode in new[] { 0, 1, 2 }) {
+                foreach (int mode in new[] { 0, 1, 2, 3 }) {
                     SelectForSmoke(modes, mode); await Task.Delay(60);
                     ModuleCheck(leftContent.Height >= workspace.Panel1.ClientSize.Height, "左侧底部留空");
                     ModuleCheck(Math.Abs(motionGrid.RowStyles[0].Height - 30 * DeviceDpi / 96f) < .5 &&
-                        Math.Abs(motionGrid.RowStyles[8].Height - 34 * DeviceDpi / 96f) < .5, "控制区仍有过度拉伸的行距");
+                        Math.Abs(motionGrid.RowStyles[12].Height - 34 * DeviceDpi / 96f) < .5, "控制区仍有过度拉伸的行距");
                     CheckLeftMiddleInputs(this);
                     if (workspace.Panel1.VerticalScroll.Visible) {
                         workspace.Panel1.AutoScrollPosition = new Point(0, leftContent.Height);
