@@ -24,7 +24,7 @@
 - 构建日志和状态 JSON 在 dist/build-logs。失败返回错误，不继续后续打包；已验证 C#/Rust 编译失败时旧 ZIP 保留。
 - 源码放 Git，完整便携包放 Releases。日志、录波、配置、编译缓存、历史归档和测试过程不提交。
 - 用户计划后续公开仓库：README 和发行说明面向外部使用者，不写死当前可见性；修改说明不代表更改仓库可见性。公开分发前须确认项目整体许可证和 DSLogic 参考模块授权，见 THIRD_PARTY_NOTICES。
-- 用户要求使用正式 Release：设置和绘图布局持久化发布为 [v0.1.2](https://github.com/EgoistZzzz/Host_Module/releases/tag/v0.1.2)，对应代码提交 b09a588f21cea3e54d705f856614720c3e24905a；之前的波特率校正版本为 v0.1.1。不要仅因“初版”自行标为预发布；发行说明须如实保留离线/模拟与实机验收范围。
+- 用户要求上传 Git 时同步发布正式 Release：[v0.2.0](https://github.com/EgoistZzzz/Host_Module/releases/tag/v0.2.0) 对应提交 `89740dae0e32279461b674c36927060c373a6feb`，包括 CAN 协议、固件工具与显示适配；此前设置和布局持久化版本为 v0.1.2，波特率校正版本为 v0.1.1。不要仅因“初版”自行标为预发布；发行说明须如实保留离线/模拟与实机验收范围。
 - 用户要求项目记忆随仓库提交，并统一到本文；原长版 AGENTS/HANDOFF 已保存在本机校验归档。整体许可证未指定，DSLogic 参考授权状态保留在 THIRD_PARTY_NOTICES；不要擅自补 MIT 授权。
 
 ## CAN 控制约定
@@ -88,6 +88,7 @@
 
 - 2026-12-08 上传前，以隔离源码副本执行 `BuildAll.ps1 -Test -Offline`：当前 121 项 CAN、149 项 USART 和 3 项 Rust 测试通过；`--ui-smoke` 覆盖协议选择与模拟升级，`--display-ui-smoke` 通过。记录位于 `tests/results/git-upload-20261208`；未打开真实串口/USB，未进行电机运动或固件烧录。
 - GitHub 提交 `870c9574994aa6217f86f102b4913d509da4afac` 对应的 [Windows offline build](https://github.com/EgoistZzzz/Host_Module/actions/runs/47987123852) 的 C# 与 Rust 任务均通过；这是云端离线构建，不是硬件验收。
+- v0.2.0 发行验证修正了混合模式新增行后样式自检引用的旧行号，覆盖四种控制模式；重新构建的便携包样式自检通过，四个发行附件的大小和 SHA-256 经 GitHub 核验一致。
 - 2026-12-08 协议与旧配置迁移的既有离线记录：`build-protocol.log` 记录 122 CAN、149 USART 测试通过，界面模拟记录位于 `tests/results/can-protocols-20261208`；当前界面自检还检查四种旧型号配置迁移。
 - 2026-12-04 版本识别的既有记录：8 套交付共 16 份 BIN/HEX 已识别，部分文件名与固件版本不同。针对当时一块实板的只读检查记录暂存区 .97、应用区 .96、`BOOT_ADDR0=0x08040000`，不能推广到其他设备，也不证明升级安装成功。
 - 2026-12-03 固件查询和升级分别有模拟测试记录；升级记录包含 115 CAN、149 USART 测试、完整模拟界面及 8 份 HEX 文件校验。版本查询、实际复位和升级安装仍需独立实机验证。
