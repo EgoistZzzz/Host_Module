@@ -13,10 +13,20 @@ namespace MotorHost
         readonly Color ink   = UiTheme.Ink;
         readonly Color muted = UiTheme.Muted;        readonly ComboBox connectionType = new ComboBox(), ports = new ComboBox(), modes = new ComboBox();
         readonly ComboBox frequencies = new ComboBox(), settings = new ComboBox();
-        readonly ComboBox motorProfiles = new ComboBox();
-        MotorProfile SelectedMotor { get { return motorProfiles.SelectedItem as MotorProfile ?? MotorProfile.P125; } }
+        readonly ComboBox canProtocols = new ComboBox();
+        MotorProfile SelectedProtocol
+        {
+            get
+            {
+                if (canProtocols.SelectedIndex != 1) return MotorProfile.CiH408;
+                return classicFeedback.SelectedIndex == 1 ? MotorProfile.Can20BPlanetary : MotorProfile.Can20B;
+            }
+        }
+        static readonly SettingKind[] FdSettings = { SettingKind.QueryId, SettingKind.QueryMcuId, SettingKind.ChangeId, SettingKind.SetZero, SettingKind.QueryVersion, SettingKind.QueryStatus };
+        static readonly SettingKind[] ClassicSettings = { SettingKind.QueryId, SettingKind.ChangeId, SettingKind.SetZero, SettingKind.QueryVersion, SettingKind.QueryPosition };
+        SettingKind[] ProtocolSettings { get { return SelectedProtocol.Fd ? FdSettings : ClassicSettings; } }
         SettingKind SelectedSettingKind
-        { get { return !SelectedMotor.Fd && settings.SelectedIndex > 0 ? (SettingKind)(settings.SelectedIndex + 1) : (SettingKind)settings.SelectedIndex; } }
+        { get { return ProtocolSettings[Math.Max(0, settings.SelectedIndex)]; } }
         readonly FlatIdNumber jointId = new FlatIdNumber(), newId = new FlatIdNumber();
         readonly Label settingHint = new Label();
         readonly TextBox settingResult = new TextBox();
@@ -28,6 +38,8 @@ namespace MotorHost
         readonly CanFeedbackHistory canFeedback = new CanFeedbackHistory();
         readonly PhaseCurrentHost.UsartView usart = new PhaseCurrentHost.UsartView();
         readonly ReferenceTextBox target = new ReferenceTextBox(), speedLimit = new ReferenceTextBox(), currentLimit = new ReferenceTextBox();
+        readonly ReferenceTextBox hybridKp = new ReferenceTextBox(), hybridKd = new ReferenceTextBox(),
+            hybridSpeed = new ReferenceTextBox(), hybridFeed = new ReferenceTextBox();
         readonly TextBox duration = new TextBox();
         readonly TextBox preview = new TextBox();
         readonly DataGridView logGrid = new DataGridView();
@@ -46,6 +58,7 @@ namespace MotorHost
         Feedback lastFeedback;
         double feedbackAge = double.PositiveInfinity;
         bool closing;
+        int preferredSidebarWidth = 300;
         public int StatusCount { get; private set; }
 
         public MainForm() : this(false) { }
@@ -55,7 +68,7 @@ namespace MotorHost
             Font = new Font("Microsoft YaHei UI", 9.5F);
             AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96, 96);
             BackColor = UiTheme.AppBackground;
-            ClientSize = new Size(1440, 960); MinimumSize = new Size(1100, 720);
+            ClientSize = new Size(1440, 960); MinimumSize = new Size(780, 475);
             StartPosition = FormStartPosition.CenterScreen; KeyPreview = true;
             loggingPreferences = new LoggingPreferences(isolatedLoggingPreferences ? null : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config", "logging.ini"));
             worker = new HostWorker(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs"), loggingPreferences.Can);
@@ -72,13 +85,7 @@ namespace MotorHost
                     "该 COM 口正用于 CAN 适配器，请为 USART 选择独立端口。" : null;
             };
             FormClosing += CloseModule;
-            Shown += delegate
-            {
-                Rectangle area = Screen.FromControl(this).WorkingArea;
-                if (Height > area.Height - 20) Height = Math.Max(MinimumSize.Height, area.Height - 20);
-                if (Width > area.Width - 20) Width = Math.Max(MinimumSize.Width, area.Width - 20);
-                ResizeWorkspace();
-            };
+
         }
 
         void EnterReference()
@@ -87,7 +94,7 @@ namespace MotorHost
             else ReferenceStatus("尚未运行，请点击开始发送");
         }
 
-        SettingCommand ReadSetting() { return new SettingCommand(SelectedSettingKind, (int)jointId.Value, (int)newId.Value, SelectedMotor); }
+        SettingCommand ReadSetting() { return new SettingCommand(SelectedSettingKind, (int)jointId.Value, (int)newId.Value, SelectedProtocol); }
         void ExecuteSettingClick()
         {
             try
@@ -96,8 +103,8 @@ namespace MotorHost
                 if (!command.Supported) throw new ArgumentException("当前固件未实现此指令，仅允许预览。");
                 if (!command.Profile.Fd && command.WritesFlash)
                 {
-                    if (MessageBox.Show(this, "请确认仅连接单个 40H，且已按现场流程人工停机。设备没有禁能状态回读；零点/ID 写入不可撤回，超时不会自动重试。\r\n已确认停机并继续？",
-                        "40H 单次设置", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                    if (MessageBox.Show(this, "请确认仅连接单个 CAN 2.0B 关节，且已按现场流程人工停机。设备没有禁能状态回读；零点/ID 写入不可撤回，超时不会自动重试。\r\n已确认停机并继续？",
+                        "CAN 2.0B 单次设置", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                     command = new SettingCommand(command.Kind, command.JointId, command.NewId, command.Profile, true);
                 }
                 settingResult.Text = command.Name + "：等待设备应答…\r\n";
@@ -127,23 +134,38 @@ namespace MotorHost
         }
         MotionCommand ReadCommand()
         {
-            if (modes.SelectedIndex > 2) throw new ArgumentException("当前固件未实现所选模式，不能发送或使能。");
+            MotionMode mode = (MotionMode)modes.SelectedIndex;
+            var profile = SelectedProtocol;
             double seconds;
             if (!double.TryParse(duration.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)) throw new ArgumentException("请输入有效运行时长。");
-            return new MotionCommand((int)jointId.Value, (MotionMode)modes.SelectedIndex,
-                ReadFloat(target, "参考值"), modes.SelectedIndex == 1 ? ReadFloat(speedLimit, "速度上限") : 1,
-                modes.SelectedIndex == 2 ? 1 : ReadFloat(currentLimit, "电流参考限幅"), seconds,
-                new int[] { 20, 25, 50, 100, 200 }[frequencies.SelectedIndex], SelectedMotor);
+            float reference = ReadFloat(target, "参考值");
+            float speed = mode == MotionMode.Position ? ReadFloat(speedLimit, "速度上限") : 1;
+            float current = mode == MotionMode.Speed || mode == MotionMode.Position ? ReadFloat(currentLimit, "电流参考限幅") : 1;
+            bool mixed = mode == MotionMode.Hybrid;
+            float mixedSpeed = mixed ? ReadFloat(hybridSpeed, "目标速度") : 0;
+            float maxSpeed = ReadSoftwareLimit(softwareSpeed, profile.MaxSpeed, "软件限速");
+            float maxCurrent = ReadSoftwareLimit(softwareCurrent, profile.MaxCurrent, "软件限流");
+            if ((mode == MotionMode.Speed && Math.Abs(reference) > maxSpeed) ||
+                (mode == MotionMode.Position && speed > maxSpeed) || (mixed && Math.Abs(mixedSpeed) > maxSpeed))
+                throw new ArgumentException("目标或限速超过 CAN 设置中的软件限速。");
+            if ((mode == MotionMode.Current && Math.Abs(reference) > maxCurrent) ||
+                ((mode == MotionMode.Speed || mode == MotionMode.Position) && current > maxCurrent))
+                throw new ArgumentException("目标或限流超过 CAN 设置中的软件限流。");
+            return new MotionCommand((int)jointId.Value, mode, reference, speed, current, seconds,
+                profile.Fd ? new int[] { 20, 25, 50, 100, 200 }[frequencies.SelectedIndex] : 200, profile,
+                mixed ? ReadFloat(hybridKp, "KP") : 0, mixed ? ReadFloat(hybridKd, "KD") : 0,
+                mixedSpeed, mixed ? ReadFloat(hybridFeed, "前馈") : 0);
         }
         void UpdatePreview()
         {
             UpdateModeRows();
             targetLabel.Text = modes.SelectedIndex == 0 ? "输出轴转速 (rpm)" : modes.SelectedIndex == 2 ? "目标 Iq 电流 (A)" : "输出轴角度 (°)";
-            MotorProfile profile = SelectedMotor;
-            inputHint.Text = modes.SelectedIndex == 0 ? "输出轴转速 ±" + profile.MaxSpeed.ToString(CultureInfo.InvariantCulture) + " rpm，减速比 " + profile.Ratio + ":1。" : modes.SelectedIndex == 1 ?
-                "相对零点角度 ±" + profile.MaxPosition.ToString(CultureInfo.InvariantCulture) + "°。" : "Iq 范围 ±" + profile.MaxCurrent.ToString(CultureInfo.InvariantCulture) + " A；不限制速度/位置。";
-            if (!profile.Fd) inputHint.Text += modes.SelectedIndex == 0 ? "\r\n发送速度按 10 rpm/s 渐变；停发不等于禁能确认。" :
-                modes.SelectedIndex == 1 ? "\r\n限速步进 0.1 rpm，限流步进 0.1 A。" : "\r\n电流步进 0.01 A；停发不等于禁能确认。";
+            MotorProfile profile = SelectedProtocol;
+            inputHint.Text = modes.SelectedIndex == 3
+                ? (profile.Fd ? "KP/KD 步进 0.1，前馈为有符号整数。" : "位置和转速会换算为 rad 与 rad/s，前馈单位 Nm。")
+                : modes.SelectedIndex == 1 ? "角度相对零点，范围 ±" + profile.MaxPosition.ToString(CultureInfo.InvariantCulture) + "°。"
+                : modes.SelectedIndex == 2 ? "Iq 目标受软件限流约束。" : "转速和 Iq 上限可在 CAN 设置调整。";
+            if (!profile.Fd) inputHint.Text += "\r\n5 ms 发送一次；停发后禁能状态未知。";
             inputHint.ForeColor = muted;
             try
             {
@@ -226,11 +248,12 @@ namespace MotorHost
             string angle = "—", speed = "—", current = "—";
             if (sent != null)
             {
-                if (sent.Mode == MotionMode.Position) angle = sent.Target.ToString("G7", CultureInfo.InvariantCulture);
+                if (sent.Mode == MotionMode.Position || sent.Mode == MotionMode.Hybrid) angle = sent.Target.ToString("G7", CultureInfo.InvariantCulture);
                 if (sent.Mode == MotionMode.Speed) speed = sent.Target.ToString("G7", CultureInfo.InvariantCulture);
                 else if (sent.Mode == MotionMode.Position) speed = "±" + sent.SpeedLimit.ToString("G7", CultureInfo.InvariantCulture);
-                current = sent.Mode == MotionMode.Current ? sent.Target.ToString("G7", CultureInfo.InvariantCulture) :
-                    "±" + sent.CurrentLimit.ToString("G7", CultureInfo.InvariantCulture);
+                else if (sent.Mode == MotionMode.Hybrid) speed = sent.HybridSpeed.ToString("G7", CultureInfo.InvariantCulture);
+                if (sent.Mode == MotionMode.Current) current = sent.Target.ToString("G7", CultureInfo.InvariantCulture);
+                else if (sent.Mode != MotionMode.Hybrid) current = "±" + sent.CurrentLimit.ToString("G7", CultureInfo.InvariantCulture);
             }
             feedbackPosition.Text = (lastFeedback == null ? "—" : lastFeedback.Position.ToString("0.000", CultureInfo.InvariantCulture)) + " / " + angle;
             feedbackSpeed.Text = (lastFeedback == null ? "—" : lastFeedback.Speed.ToString("0.000", CultureInfo.InvariantCulture)) + " / " + speed;
@@ -290,20 +313,24 @@ namespace MotorHost
                              UiTheme.Accent;
             UpdateCanDot(dotColor, running);
             UpdateCanSettingsControls(offline);
-            motorProfiles.Enabled = offline;
-            stop.Text = SelectedMotor.Fd ? "停止并禁能" : "停止发送";
-            globalStop.Text = SelectedMotor.Fd ? "停止并禁能\r\nEsc" : "停止发送\r\nEsc";
-            start.Text = SelectedMotor.Fd ? "开始发送 · 自动使能" : "开始发送 · 控制帧使能";
+            canProtocols.Enabled = offline;
+            stop.Text = SelectedProtocol.Fd ? "停止并禁能" : "停止发送";
+            globalStop.Text = SelectedProtocol.Fd ? "停止并禁能\r\nEsc" : "停止发送\r\nEsc";
+            start.Text = SelectedProtocol.Fd ? "开始发送 · 自动使能" : "开始发送 · 控制帧使能";
             connectionType.Enabled = offline; ports.Enabled = offline && connectionType.SelectedIndex == 0; refresh.Enabled = offline;
             jointId.Enabled = offline || idle; modes.Enabled = offline || idle;
             connect.Text = offline ? "连接" : "断开连接"; connect.Enabled = true;
-            query.Enabled = idle; start.Enabled = idle && modes.SelectedIndex <= 2; apply.Enabled = running; stop.Enabled = globalStop.Enabled = !offline;
-            duration.Enabled = frequencies.Enabled = offline || idle;
-            target.Enabled = (offline || idle || running) && modes.SelectedIndex <= 2;
+            query.Enabled = idle; start.Enabled = idle && modes.SelectedIndex >= 0; apply.Enabled = running; stop.Enabled = globalStop.Enabled = !offline;
+            duration.Enabled = offline || idle;
+            frequencies.Enabled = (offline || idle) && SelectedProtocol.Fd;
+            target.Enabled = (offline || idle || running) && modes.SelectedIndex >= 0;
+            hybridKp.Enabled = hybridKd.Enabled = hybridSpeed.Enabled = hybridFeed.Enabled = target.Enabled && modes.SelectedIndex == 3;
             currentLimit.Enabled = (offline || idle || running) && modes.SelectedIndex < 2;
             speedLimit.Enabled = (offline || idle || running) && modes.SelectedIndex == 1;
+            firmwareUpgradeButton.Visible = SelectedProtocol.Fd;
+            firmwareUpgradeButton.Enabled = idle && SelectedProtocol.Fd;
             settings.Enabled = offline || idle; newId.Enabled = (offline || idle) && SelectedSettingKind == SettingKind.ChangeId;
-            executeSetting.Enabled = idle && settings.SelectedIndex >= 0 && SelectedSettingKind <= SettingKind.SetZero &&
+            executeSetting.Enabled = idle && settings.SelectedIndex >= 0 &&
                 (SelectedSettingKind != SettingKind.ChangeId || newId.Value != jointId.Value);
             usePosition.Enabled = modes.SelectedIndex == 1 && lastFeedback != null && lastFeedback.Finite && feedbackAge < 500 && (idle || running);
         }
@@ -351,6 +378,12 @@ namespace MotorHost
                     ShowSentReference();
                 }
                 else if (item.Kind == "notice") AddLog(item.Timestamp, item.Text);
+                else if (item.Kind == "firmware")
+                {
+                    settingResult.Text = item.Text;
+                    status.Text = item.Text;
+                    help.SetToolTip(status, item.Text);
+                }
                 else if (item.Kind == "state")
                 {
                     if ((state == SessionState.Servicing || state == SessionState.SettingPreStop) && item.State == SessionState.Idle &&
@@ -370,7 +403,8 @@ namespace MotorHost
                 else if (item.Kind == "setting")
                 {
                     settingResult.Text = item.Setting.Text;
-                    ClearFeedback(item.Setting.Kind == SettingKind.ChangeId || item.Setting.Kind == SettingKind.SetZero);
+                    if (item.Setting.Kind != SettingKind.QueryVersion)
+                        ClearFeedback(item.Setting.Kind == SettingKind.ChangeId || item.Setting.Kind == SettingKind.SetZero);
                     if (item.Setting.Success && item.Setting.NewId != 0) jointId.Value = item.Setting.NewId;
                 }
                 else if (item.Kind == "feedback")
@@ -532,7 +566,7 @@ namespace MotorHost
         void CheckLayout(bool requireFullFrame)
         {
             monitorTabs.SelectedIndex = 1;
-            if (Text != "电机调试上位机 · CAN / USART" || modes.Items.Count != 3 || settings.Items.Count != 4 || tabs.TabPages.Count != 3 ||
+            if (Text != "电机调试上位机 · CAN / USART" || modes.Items.Count != 4 || settings.Items.Count != ProtocolSettings.Length || tabs.TabPages.Count != 3 ||
                 monitorTabs.TabPages.Count != 3 || monitorTabs.TabPages[2].Text != "USART 数据")
                 throw new Exception("标题或可用功能列表错误");
             if (workspace.SplitterDistance > workspace.Width * .30) throw new Exception("左侧比例过大");
@@ -741,6 +775,12 @@ namespace MotorHost
             tabs.SelectedIndex = 1; SelectForSmoke(settings, 1); ExecuteSettingClick();
             await WaitFor(delegate { return settingResult.Text.Contains("0x0C") && state == SessionState.Idle; }, "MCUID 查询失败");
             if (curves.History.Count != historyBeforeQuery) throw new Exception("只读查询清除了曲线记录");
+            SelectForSmoke(settings, settings.Items.IndexOf("查询版本号"));
+            if (!preview.Text.Contains("0x401") || !preview.Text.Contains("Byte1") || !preview.Text.Contains("0x01") || !executeSetting.Enabled)
+                throw new Exception("固件版本查询预览错误或按钮不可用");
+            executeSetting.PerformClick();
+            await WaitFor(delegate { return state == SessionState.Idle && settingResult.Text.Contains("7D.0E.0A.96"); }, "125P 固件版本查询失败");
+            SaveScreenshot(Path.Combine(outputDirectory, "firmware-version-query.png"));
             curves.Clear(); if (curves.History.Count != 0 || state != SessionState.Idle) throw new Exception("清空曲线影响了设备状态");
             SaveScreenshot(Path.Combine(outputDirectory, "joint-query.png"));
             SelectForSmoke(settings, 2); newId.Value = 2; ExecuteSettingClick();
@@ -766,7 +806,7 @@ namespace MotorHost
             ConnectClick(); await WaitFor(delegate { return state == SessionState.Disconnected; }, "模拟断开失败");
             await VerifyCustomConnectionForSmoke(outputDirectory);
             curves.SetMode(MotionMode.Position); curves.WindowSeconds = 60;
-            var synthetic = new Feedback { Mode = 3 };
+            var synthetic = new Feedback { Mode = 3, Profile = SelectedProtocol };
             for (int i = 0; i < 26000; i++)
             {
                 synthetic.Position = (float)(Math.Sin(i * .003) * 20);
@@ -903,7 +943,8 @@ namespace MotorHost
                 image.Save(Path.Combine(outputDirectory, "frequency-menu.png"));
             }
             VerifyMultiPlotInteractionForSmoke(outputDirectory);
-            await VerifyMotorProfilesForSmoke(outputDirectory);
+            await VerifyProtocolChoicesForSmoke(outputDirectory);
+            await VerifyFirmwareUpgradeForSmoke(outputDirectory);
         }
     }
 }

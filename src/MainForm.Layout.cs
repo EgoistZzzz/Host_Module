@@ -9,7 +9,6 @@ namespace MotorHost
         readonly SplitContainer workspace = new SplitContainer();
         readonly TableLayoutPanel leftContent = new TableLayoutPanel(), motionGrid = new TableLayoutPanel();
         bool resizingLeftPanels;
-        bool leftWidthInitialized;
         bool previewExpanded = true;
         int lastModeRows = -1;
         string leftLayoutKey;
@@ -232,10 +231,12 @@ namespace MotorHost
 
         static ContextMenuStrip ChoiceMenu(ComboBox box, int width)
         {
-            int rowHeight = Math.Max(28, box.Font.Height + 12);
+            int dpi = box.Parent == null ? box.DeviceDpi : box.Parent.DeviceDpi;
+            int rowHeight = Math.Max(DisplayLayout.Pixels(28, dpi), box.Font.Height + DisplayLayout.Pixels(12, dpi));
+            int h = DisplayLayout.Pixels(3, dpi), v = DisplayLayout.Pixels(2, dpi);
             var menu = new ContextMenuStrip { Font = box.Font, AutoSize = false,
-                Size = new Size(width, rowHeight * box.Items.Count + 4),
-                Padding = new Padding(3, 2, 3, 2), ShowImageMargin = false, ShowCheckMargin = false,
+                Size = new Size(width, rowHeight * box.Items.Count + v * 2),
+                Padding = new Padding(h, v, h, v), ShowImageMargin = false, ShowCheckMargin = false,
                 BackColor = UiTheme.Surface, Renderer = new ChoiceMenuRenderer() };
             for (int i = 0; i < box.Items.Count; i++)
             {
@@ -243,8 +244,8 @@ namespace MotorHost
                 var item = new ToolStripMenuItem(box.GetItemText(box.Items[i]))
                 {
                     Checked = i == box.SelectedIndex,
-                    AutoSize = false, Size = new Size(Math.Max(1, width - 6), rowHeight),
-                    Margin = Padding.Empty, Padding = new Padding(9, 0, 6, 0),
+                    AutoSize = false, Size = new Size(Math.Max(1, width - h * 2), rowHeight),
+                    Margin = Padding.Empty, Padding = new Padding(h * 3, 0, h * 2, 0),
                     TextAlign = ContentAlignment.MiddleLeft
                 };
                 item.Click += delegate { if (box.Enabled) box.SelectedIndex = index; };
@@ -273,7 +274,7 @@ namespace MotorHost
                 e.TextColor = !e.Item.Enabled ? UiTheme.Muted :
                               e.Item.Selected  ? UiTheme.OnAccent : UiTheme.Ink;
                 TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont,
-                    new Rectangle(11, 0, Math.Max(1, e.Item.Width - 17), e.Item.Height), e.TextColor,
+                    new Rectangle(e.Item.Padding.Left + 2, 0, Math.Max(1, e.Item.Width - e.Item.Padding.Horizontal - 2), e.Item.Height), e.TextColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
             }
         }
@@ -287,19 +288,25 @@ namespace MotorHost
             BuildConnection(root);
 
             workspace.Size = new Size(1300, 650); workspace.Dock = DockStyle.Fill; workspace.Margin = new Padding(0);
-            workspace.SplitterWidth = 10; workspace.Panel1MinSize = 300; workspace.Panel2MinSize = 650;
+            workspace.SplitterWidth = 10; workspace.Panel1MinSize = 0; workspace.Panel2MinSize = 0;
             workspace.BackColor = UiTheme.AppBackground; workspace.Panel1.AutoScroll = true; root.Controls.Add(workspace, 0, 1);
             leftContent.ColumnCount = 1; leftContent.RowCount = 2; leftContent.Dock = DockStyle.Top;
             leftContent.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             leftContent.Margin = new Padding(0); leftContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 500));
             leftContent.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); workspace.Panel1.Controls.Add(leftContent);
             workspace.SizeChanged += delegate { ResizeWorkspace(); };
+            workspace.SplitterMoved += delegate {
+                if (!resizingWorkspace && !workspace.Panel1Collapsed)
+                    preferredSidebarWidth = DisplayLayout.Scale(workspace.SplitterDistance, DeviceDpi, 96);
+            };
             workspace.Panel1.SizeChanged += delegate { ResizeLeftPanels(); };
             tabs.Dock = DockStyle.Fill; tabs.Margin = new Padding(0, 0, 0, 4); tabs.Padding = new Point(16, 5);
             tabs.Appearance = TabAppearance.Normal;
             leftContent.Controls.Add(tabs, 0, 0); BuildMotionTab(); BuildSettingsTab(); BuildCanSettingsTab(); BuildPreview();
+            curves.SetProfile(SelectedProtocol);
             tabs.SelectedIndexChanged += delegate { UpdatePreview(); };
             var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
+            monitorLayout = right;
             right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             right.RowStyles.Add(new RowStyle(SizeType.Absolute, 154)); right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             workspace.Panel2.Controls.Add(right); BuildFeedback(right); BuildMonitoring(right);
@@ -319,17 +326,101 @@ namespace MotorHost
             counts.ForeColor = UiTheme.Muted; counts.Padding = new Padding(0, 0, 2, 0);
             footer.Controls.Add(status, 0, 0); footer.Controls.Add(counts, 1, 0); root.Controls.Add(footer, 0, 2);
             ResizeWorkspace();
-            motorProfiles.SelectedIndexChanged += delegate { ChangeMotorProfile(); };
+            canProtocols.SelectedIndexChanged += delegate { ChangeCanProtocol(); };
         }
+        bool resizingWorkspace;
+        TableLayoutPanel connectionHub, monitorLayout, feedbackTable;
+
         void ResizeWorkspace()
         {
-            if (workspace.Panel1Collapsed) return;
-            if (workspace.Width < 920) return;   // narrower threshold for better small-window experience
-            if (!leftWidthInitialized) {
-                workspace.SplitterDistance = workspace.Panel1MinSize;
-                leftWidthInitialized = true;
+            if (resizingWorkspace || workspace.Width < 32) return;
+            resizingWorkspace = true;
+            try
+            {
+                if (connectionProfile != null) ResizeConnectionHub();
+                if (!workspace.Panel1Collapsed)
+                {
+                    int gap = DisplayLayout.Pixels(10, DeviceDpi);
+                    int space = Math.Max(0, workspace.Width - gap);
+                    var limits = DisplayLayout.PaneMinimums(space, DeviceDpi);
+                    int split = Math.Max(limits.Width, Math.Min(space - limits.Height,
+                        DisplayLayout.Pixels(preferredSidebarWidth, DeviceDpi)));
+                    if (workspace.Panel1MinSize != limits.Width || workspace.Panel2MinSize != limits.Height ||
+                        workspace.SplitterWidth != gap || workspace.SplitterDistance != split)
+                    {
+                        workspace.SuspendLayout();
+                        try
+                        {
+                            workspace.Panel1MinSize = workspace.Panel2MinSize = 0;
+                            workspace.SplitterWidth = gap;
+                            workspace.SplitterDistance = split;
+                            workspace.Panel1MinSize = limits.Width;
+                            workspace.Panel2MinSize = limits.Height;
+                        } finally { workspace.ResumeLayout(); }
+                    }
+                    ResizeLeftPanels();
+                }
+                if (monitorLayout != null && feedbackTable != null && feedbackTable.Controls.Count == 12)
+                    UpdateMonitorLayout(monitorLayout, canCurvesExpanded);
             }
-            ResizeLeftPanels();
+            finally { resizingWorkspace = false; }
+        }
+
+        TableLayoutPanel connectionRoot;
+        Control connectionProfile, canBadge, usartBadge;
+        PhaseCurrentHost.UsartView.ConnectionStrip canConnection;
+        bool tallConnectionHub;
+        int canConnectionHeight, usartConnectionHeight;
+
+        void ResizeConnectionHub()
+        {
+            bool tall = workspace.Width < DisplayLayout.Pixels(760, DeviceDpi);
+            bool compact = workspace.Width < DisplayLayout.Pixels(940, DeviceDpi);
+            connectionHub.SuspendLayout();
+            try
+            {
+                if (tallConnectionHub != tall)
+                {
+                    tallConnectionHub = tall;
+                    connectionHub.SetRowSpan(connectionProfile, tall ? 1 : 2);
+                    connectionHub.SetColumnSpan(connectionProfile, tall ? 3 : 1);
+                    connectionHub.SetCellPosition(canBadge, new TableLayoutPanelCellPosition(tall ? 0 : 1, tall ? 1 : 0));
+                    connectionHub.SetCellPosition(usartBadge, new TableLayoutPanelCellPosition(tall ? 0 : 1, tall ? 2 : 1));
+                    connectionHub.SetCellPosition(canConnection, new TableLayoutPanelCellPosition(tall ? 1 : 2, tall ? 1 : 0));
+                    connectionHub.SetCellPosition(usart.ConnectionBar, new TableLayoutPanelCellPosition(tall ? 1 : 2, tall ? 2 : 1));
+                    connectionHub.SetColumnSpan(canConnection, tall ? 3 : 1);
+                    connectionHub.SetColumnSpan(usart.ConnectionBar, tall ? 3 : 1);
+                    connectionHub.SetRowSpan(globalStop, tall ? 1 : 2);
+                    canConnectionHeight = usartConnectionHeight = 0;
+                }
+                ResizeHubColumn(0, tall ? 76 : compact ? 138 : 148);
+                ResizeHubColumn(1, tall ? 0 : compact ? 76 : 82);
+                ResizeHubColumn(3, 84);
+                MeasureConnectionRows();
+            }
+            finally { connectionHub.ResumeLayout(); }
+        }
+
+        void ResizeHubColumn(int index, int logical)
+        {
+            int width = DisplayLayout.Pixels(logical, DeviceDpi);
+            if (connectionHub.ColumnStyles[index].Width != width) connectionHub.ColumnStyles[index].Width = width;
+        }
+
+        void MeasureConnectionRows()
+        {
+            int normal = DisplayLayout.Pixels(34, DeviceDpi);
+            int canHeight = Math.Max(normal, canConnectionHeight);
+            int usartHeight = Math.Max(normal, usartConnectionHeight);
+            int titleHeight = tallConnectionHub ? DisplayLayout.Pixels(46, DeviceDpi) : 0;
+            float required = titleHeight + canHeight + usartHeight + connectionHub.Padding.Vertical + connectionHub.Margin.Vertical;
+            float first = tallConnectionHub ? titleHeight : canHeight;
+            float second = tallConnectionHub ? canHeight : usartHeight;
+            float third = tallConnectionHub ? usartHeight : 0;
+            if (connectionHub.RowStyles[0].Height != first) connectionHub.RowStyles[0].Height = first;
+            if (connectionHub.RowStyles[1].Height != second) connectionHub.RowStyles[1].Height = second;
+            if (connectionHub.RowStyles[2].Height != third) connectionHub.RowStyles[2].Height = third;
+            if (connectionRoot.RowStyles[0].Height != required) connectionRoot.RowStyles[0].Height = required;
         }
         void ResizeLeftPanels()
         {
@@ -338,7 +429,7 @@ namespace MotorHost
             Control card = tabs.SelectedTab.Controls[0]; TableLayoutPanel grid = null;
             foreach (Control child in card.Controls) if (child is TableLayoutPanel) { grid = (TableLayoutPanel)child; break; }
             if (grid == null) return;
-            int scrollbar = SystemInformation.VerticalScrollBarWidth;
+            int scrollbar = DisplayLayout.Pixels(17, DeviceDpi);
             int width = workspace.Panel1.ClientSize.Width + (workspace.Panel1.VerticalScroll.Visible ? scrollbar : 0);
             int height = workspace.Panel1.ClientSize.Height;
             string key = width + "|" + height + "|" + tabs.SelectedIndex + "|" + previewExpanded + "|" +
@@ -350,7 +441,7 @@ namespace MotorHost
                 Func<int, Size> measure = delegate(int available) {
                     float rows = 0;
                     if (grid == motionGrid) {
-                        for (int row = 0; row < 10; row++) rows += MotionRowHeight(row);
+                        for (int row = 0; row < motionGrid.RowCount - 1; row++) rows += MotionRowHeight(row);
                     } else foreach (RowStyle row in grid.RowStyles) if (row.SizeType == SizeType.Absolute) rows += row.Height;
                     int contentWidth = Math.Max(100, available - (tabs.Width - tabs.DisplayRectangle.Width) - card.Padding.Horizontal - grid.Margin.Horizontal);
                     int extra = tabs.SelectedIndex == 0 ? TextRenderer.MeasureText(inputHint.Text, inputHint.Font,
@@ -378,7 +469,7 @@ namespace MotorHost
                 workspace.Panel1.SuspendLayout(); leftContent.SuspendLayout();
                 try {
                     if (grid == motionGrid) {
-                        for (int row = 0; row < 10; row++) motionGrid.RowStyles[row].Height = MotionRowHeight(row);
+                        for (int row = 0; row < motionGrid.RowCount - 1; row++) motionGrid.RowStyles[row].Height = MotionRowHeight(row);
                     }
                     if (leftContent.RowStyles[0].Height != needed.Width) leftContent.RowStyles[0].Height = needed.Width;
                     leftContent.RowStyles[1].SizeType = SizeType.Absolute;
@@ -393,7 +484,9 @@ namespace MotorHost
             float scale = DeviceDpi / 96f;
             if (row == 2) return modes.SelectedIndex == 1 ? 26 * scale : 0;
             if (row == 3) return modes.SelectedIndex == 1 ? 30 * scale : 0;
-            return (row == 7 ? 24 : row == 8 ? 34 : row == 9 ? 32 : 30) * scale;
+            if (row == 4) return modes.SelectedIndex <= 1 ? 30 * scale : 0;
+            if (row >= 5 && row <= 8) return modes.SelectedIndex == 3 ? 30 * scale : 0;
+            return (row == 11 ? 24 : row == 12 ? 34 : row == 13 ? 32 : 30) * scale;
         }
         // status dot fields for CAN row — updated by UpdateCanDot()
         readonly StatusDot canDot = new StatusDot();
@@ -406,14 +499,17 @@ namespace MotorHost
         void BuildConnection(TableLayoutPanel root)
         {
             var hub = new TableLayoutPanel { Name = "ConnectionHub", Dock = DockStyle.Fill,
-                ColumnCount = 4, RowCount = 2, BackColor = UiTheme.Surface,
+                ColumnCount = 4, RowCount = 3, BackColor = UiTheme.Surface,
                 Margin = new Padding(0, 0, 0, 6), Padding = new Padding(6, 3, 6, 3) };
+            connectionHub = hub;
+            connectionRoot = root;
             hub.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
             hub.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
             hub.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             hub.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
             hub.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             hub.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            hub.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
             hub.Paint += delegate(object sender, PaintEventArgs e)
             {
                 var g = e.Graphics;
@@ -424,30 +520,26 @@ namespace MotorHost
                     g.DrawPath(pen, path);
             };
 
-            hub.Controls.Add(ConnectionLampBadge("CAN", canDot, UiTheme.CanBadgeFg, UiTheme.CanBadgeBg), 1, 0);
-            hub.Controls.Add(ConnectionLampBadge("USART", usart.ConnectionDot, UiTheme.UsartBadgeFg, UiTheme.UsartBadgeBg), 1, 1);
+            canBadge = ConnectionLampBadge("CAN", canDot, UiTheme.CanBadgeFg, UiTheme.CanBadgeBg);
+            usartBadge = ConnectionLampBadge("USART", usart.ConnectionDot, UiTheme.UsartBadgeFg, UiTheme.UsartBadgeBg);
+            hub.Controls.Add(canBadge, 1, 0);
+            hub.Controls.Add(usartBadge, 1, 1);
             help.SetToolTip(usart.ConnectionDot, "USART：灰色未连接，橙色正在连接，绿色接收源运行中，红色连接或接收失败。");
             hub.Controls.Add(usart.ConnectionBar, 2, 1);
             root.Controls.Add(hub, 0, 0);
-            Action<int, int> measure = delegate(int row, int rowsHeight) {
-                hub.RowStyles[row].Height = Math.Max(34 * DeviceDpi / 96f, rowsHeight);
-                float required = hub.RowStyles[0].Height + hub.RowStyles[1].Height + hub.Padding.Vertical + hub.Margin.Vertical;
-                if (root.RowStyles[0].Height != required) {
-                    root.RowStyles[0].Height = required;
-                    root.PerformLayout();
-                }
-            };
-            usart.ConnectionBar.RowsMeasured += delegate(int height) { measure(1, height); };
+            usart.ConnectionBar.RowsMeasured += delegate(int height) { usartConnectionHeight = height; MeasureConnectionRows(); };
             var strip = new PhaseCurrentHost.UsartView.ConnectionStrip { Name = "CanConnectionBar", Dock = DockStyle.Fill,
                 WrapContents = true, Margin = Padding.Empty, Padding = Padding.Empty, BackColor = UiTheme.Surface };
-            strip.RowsMeasured += delegate(int height) { measure(0, height); };
+            canConnection = strip;
+            strip.RowsMeasured += delegate(int height) { canConnectionHeight = height; MeasureConnectionRows(); };
             hub.Controls.Add(strip, 2, 0);
-            motorProfiles.DropDownStyle = ComboBoxStyle.DropDownList;
-            foreach (MotorProfile profile in MotorProfile.All) motorProfiles.Items.Add(profile);
-            motorProfiles.SelectedIndex = 0;
-            var motorChoice = Choice(motorProfiles); motorChoice.Name = "MotorChoice";
+            canProtocols.DropDownStyle = ComboBoxStyle.DropDownList;
+            foreach (MotorProfile profile in MotorProfile.All) canProtocols.Items.Add(profile);
+            canProtocols.SelectedIndex = 0;
+            var motorChoice = Choice(canProtocols); motorChoice.Name = "ProtocolChoice";
             motorChoice.Margin = new Padding(2, 2, 8, 2); hub.Controls.Add(motorChoice, 0, 0); hub.SetRowSpan(motorChoice, 2);
-            help.SetToolTip(motorProfiles, "电机 / 协议配置；断开连接后切换，恢复该电机默认通信与参数。");
+            connectionProfile = motorChoice;
+            help.SetToolTip(canProtocols, "选择通信协议；断开 CAN 后可以切换。");
             connectionType.DropDownStyle = ports.DropDownStyle = ComboBoxStyle.DropDownList;
             connectionType.Items.AddRange(new object[] { "实际适配器", "模拟演示" }); connectionType.SelectedIndex = 0;
             help.SetToolTip(connectionType, "模拟演示不会打开串口或连接硬件。");
@@ -456,32 +548,49 @@ namespace MotorHost
             ports.Width = 112; serial.Controls.Add(PhaseCurrentHost.UsartView.FlowChoice(ports)); strip.Controls.Add(serial);
             refresh.Text = "刷新"; UiButton.ToolbarSize(refresh); refresh.Click += delegate { RefreshPorts(); }; serial.Controls.Add(refresh);
             jointId.Minimum = 1; jointId.Maximum = 255; jointId.Value = 1;
-            var detail = new TableLayoutPanel { Size = new Size(usart.CommonOptionsWidth, 34), ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
-            detail.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            detail.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86)); detail.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
-            detail.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); strip.Controls.Add(detail);
-            var idField = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            var detail = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false, Margin = Padding.Empty };
+            strip.Controls.Add(detail);
+            var idField = new Panel { Size = new Size(176, 34), Margin = Padding.Empty };
             var idCaption = LabelFor("ID"); idCaption.Dock = DockStyle.None;
             var idInput = new IdInputPanel(jointId) { Dock = DockStyle.None, Margin = Padding.Empty, Padding = new Padding(8, 0, 0, 0) };
             idField.Controls.Add(idCaption); idField.Controls.Add(idInput);
             Action alignId = delegate {
                 Rectangle bounds = usart.CanIdInputBounds;
-                idInput.Bounds = bounds;
-                idCaption.SetBounds(6, 0, Math.Max(1, bounds.Left - 12), idField.ClientSize.Height);
+                int inset = DisplayLayout.Pixels(6, DeviceDpi);
+                idInput.SetBounds(bounds.Left, DisplayLayout.Pixels(2, DeviceDpi), bounds.Width, bounds.Height);
+                idCaption.SetBounds(inset, 0, Math.Max(1, bounds.Left - inset * 2), idField.ClientSize.Height);
             };
             idField.Layout += delegate { alignId(); };
-            help.SetToolTip(jointId, "目标关节 ID（十进制，1～255）"); detail.Controls.Add(idField, 0, 0);
-            ButtonStyle(connect, "连接", UiTheme.Accent); UiButton.ToolbarSize(connect); connect.Click += delegate { ConnectClick(); }; strip.Controls.Add(connect);
-            query.Text = "查询 ID"; UiButton.ToolbarSize(query); query.Click += delegate { tabs.SelectedIndex = 1; settings.SelectedIndex = 0; ExecuteSettingClick(); }; detail.Controls.Add(query, 1, 0);
+            help.SetToolTip(jointId, "目标关节 ID（十进制，1～255）"); detail.Controls.Add(idField);
+            ButtonStyle(connect, "连接", UiTheme.Accent); UiButton.ToolbarSize(connect); connect.Click += delegate { ConnectClick(); };
+            query.Text = "查询 ID"; UiButton.ToolbarSize(query); query.Click += delegate { tabs.SelectedIndex = 1; settings.SelectedIndex = 0; ExecuteSettingClick(); }; detail.Controls.Add(query);
             controlPanelButton.Text = "收起面板"; UiButton.ToolbarSize(controlPanelButton);
             controlPanelButton.Click += delegate { SetControlPanelVisible(workspace.Panel1Collapsed); };
-            detail.Controls.Add(controlPanelButton, 2, 0);
+            detail.Controls.Add(controlPanelButton);
+            strip.Controls.Add(connect);
+            Action fitDetail = delegate
+            {
+                int available = strip.ClientSize.Width;
+                if (available < 1) return;
+                int preferred = idField.Width + query.Width + query.Margin.Horizontal + controlPanelButton.Width + controlPanelButton.Margin.Horizontal;
+                bool wrap = preferred > available;
+                if (detail.WrapContents != wrap) detail.WrapContents = wrap;
+                Size maximum = wrap ? new Size(available, 0) : Size.Empty;
+                if (detail.MaximumSize != maximum) detail.MaximumSize = maximum;
+            };
+            strip.SizeChanged += delegate { fitDetail(); };
             ButtonStyle(globalStop, "停止并禁能\r\nEsc", UiTheme.Danger);
             globalStop.Click += delegate { RequestStop(); };
             hub.Controls.Add(globalStop, 3, 0); hub.SetRowSpan(globalStop, 2);
             usart.ConnectionBar.Layout += delegate {
-                int width = Math.Max(usart.CommonOptionsWidth, usart.BaudInputBounds.Right + 172);
-                if (width > 172 && detail.Width != width) detail.Width = width;
+                int width = Math.Max(usart.CommonOptionsWidth - DisplayLayout.Pixels(172, DeviceDpi), usart.BaudInputBounds.Right);
+                if (width > 0)
+                {
+                    Size preferred = new Size(width, DisplayLayout.Pixels(34, DeviceDpi));
+                    if (idField.Size != preferred) idField.Size = preferred;
+                }
+                fitDetail();
                 alignId();
             };
             connectionType.SelectedIndexChanged += delegate { ports.Enabled = connectionType.SelectedIndex == 0 && state == SessionState.Disconnected; };
@@ -492,9 +601,10 @@ namespace MotorHost
             var badge = new BufferedPanel { Dock = DockStyle.Fill, BackColor = background,
                 Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 2, 6, 2) };
             badge.Controls.Add(dot);
-            badge.Layout += delegate { dot.SetBounds(6, (badge.Height - dot.Height) / 2, dot.Width, dot.Height); };
+            badge.Layout += delegate { dot.SetBounds(DisplayLayout.Pixels(6, badge.DeviceDpi), (badge.Height - dot.Height) / 2, dot.Width, dot.Height); };
             badge.Paint += delegate(object sender, PaintEventArgs e) {
-                TextRenderer.DrawText(e.Graphics, caption, badge.Font, new Rectangle(19, 0, badge.Width - 20, badge.Height), foreground,
+                int left = dot.Right + DisplayLayout.Pixels(3, badge.DeviceDpi);
+                TextRenderer.DrawText(e.Graphics, caption, badge.Font, new Rectangle(left, 0, Math.Max(1, badge.Width - left), badge.Height), foreground,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
             };
             return badge;
@@ -503,13 +613,13 @@ namespace MotorHost
         {
             var tab = new TabPage("运动控制") { BackColor = UiTheme.AppBackground, Padding = new Padding(0) }; tabs.TabPages.Add(tab);
             var card = Card("控制参数"); card.Margin = new Padding(0); card.Padding = new Padding(12, 30, 12, 6); tab.Controls.Add(card);
-            motionGrid.Dock = DockStyle.Fill; motionGrid.ColumnCount = 2; motionGrid.RowCount = 11;
+            motionGrid.Dock = DockStyle.Fill; motionGrid.ColumnCount = 2; motionGrid.RowCount = 15;
             motionGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 136)); motionGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 7; i++) motionGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 2 ? 26 : 30));
+            for (int i = 0; i < 11; i++) motionGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 2 ? 26 : 30));
             motionGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
             motionGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34)); motionGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
             motionGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            modes.DropDownStyle = ComboBoxStyle.DropDownList; modes.Items.AddRange(new object[] { "速度模式", "位置模式", "电流模式" }); modes.SelectedIndex = 0;
+            modes.DropDownStyle = ComboBoxStyle.DropDownList; modes.Items.AddRange(new object[] { "速度模式", "位置模式", "电流模式", "力位混合模式" }); modes.SelectedIndex = 0;
             motionGrid.Controls.Add(LabelFor("控制模式"), 0, 0); motionGrid.Controls.Add(Choice(modes), 1, 0);
             targetLabel.Dock = DockStyle.Fill; targetLabel.Margin = Padding.Empty; targetLabel.TextAlign = ContentAlignment.MiddleLeft; targetLabel.AutoEllipsis = true;
             motionGrid.Controls.Add(targetLabel, 0, 1); motionGrid.Controls.Add(Edit(target, "1"), 1, 1);
@@ -522,23 +632,27 @@ namespace MotorHost
             motionGrid.Controls.Add(copyRow, 0, 2); motionGrid.SetColumnSpan(copyRow, 2);
             motionGrid.Controls.Add(LabelFor("轴速度上限 (rpm)"), 0, 3); motionGrid.Controls.Add(Edit(speedLimit, "1"), 1, 3);
             motionGrid.Controls.Add(LabelFor("Iq 参考限幅 (A)"), 0, 4); motionGrid.Controls.Add(Edit(currentLimit, "1"), 1, 4);
-            motionGrid.Controls.Add(LabelFor("运行时长 (s)"), 0, 5); motionGrid.Controls.Add(Edit(duration, "0"), 1, 5); help.SetToolTip(duration, "0 表示持续运行，最大 3600 秒。");
+            motionGrid.Controls.Add(LabelFor("KP"), 0, 5); motionGrid.Controls.Add(Edit(hybridKp, "0"), 1, 5);
+            motionGrid.Controls.Add(LabelFor("KD"), 0, 6); motionGrid.Controls.Add(Edit(hybridKd, "0"), 1, 6);
+            motionGrid.Controls.Add(LabelFor("目标速度 (rpm)"), 0, 7); motionGrid.Controls.Add(Edit(hybridSpeed, "0"), 1, 7);
+            motionGrid.Controls.Add(LabelFor("前馈"), 0, 8); motionGrid.Controls.Add(Edit(hybridFeed, "0"), 1, 8);
+            motionGrid.Controls.Add(LabelFor("运行时长 (s)"), 0, 9); motionGrid.Controls.Add(Edit(duration, "0"), 1, 9); help.SetToolTip(duration, "0 表示持续运行，最大 3600 秒。");
             frequencies.DropDownStyle = ComboBoxStyle.DropDownList; frequencies.Items.AddRange(new object[] { "20 Hz", "25 Hz", "50 Hz", "100 Hz", "200 Hz" }); frequencies.SelectedIndex = 2;
-            motionGrid.Controls.Add(LabelFor("发送频率"), 0, 6); motionGrid.Controls.Add(Choice(frequencies), 1, 6);
+            motionGrid.Controls.Add(LabelFor("发送频率"), 0, 10); motionGrid.Controls.Add(Choice(frequencies), 1, 10);
             var enterHint = LabelFor("运行中按 Enter 应用新目标"); enterHint.ForeColor = UiTheme.Accent;
-            motionGrid.Controls.Add(enterHint, 0, 7); motionGrid.SetColumnSpan(enterHint, 2);
-            foreach (TextBox input in new TextBox[] { target, speedLimit, currentLimit })
+            motionGrid.Controls.Add(enterHint, 0, 11); motionGrid.SetColumnSpan(enterHint, 2);
+            foreach (TextBox input in new TextBox[] { target, speedLimit, currentLimit, hybridKp, hybridKd, hybridSpeed, hybridFeed })
                 help.SetToolTip(input, "运行中按 Enter 应用当前目标和限幅，也可点击应用新目标。编辑数值不会自动发送，空闲时需点击开始发送。");
-            ButtonStyle(start, "开始发送 · 自动使能", UiTheme.Accent); start.Click += delegate { StartClick(); }; motionGrid.Controls.Add(start, 0, 8); motionGrid.SetColumnSpan(start, 2);
+            ButtonStyle(start, "开始发送 · 自动使能", UiTheme.Accent); start.Click += delegate { StartClick(); }; motionGrid.Controls.Add(start, 0, 12); motionGrid.SetColumnSpan(start, 2);
             var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
             actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             ButtonStyle(apply, "应用新目标", UiTheme.NeutralDark); ButtonStyle(stop, "停止并禁能", UiTheme.Danger);
             apply.Click += delegate { ApplyClick(); }; stop.Click += delegate { RequestStop(); }; actions.Controls.Add(apply, 0, 0); actions.Controls.Add(stop, 1, 0);
-            motionGrid.Controls.Add(actions, 0, 9); motionGrid.SetColumnSpan(actions, 2);
-            inputHint.Dock = DockStyle.Fill; inputHint.ForeColor = UiTheme.Muted; inputHint.Margin = Padding.Empty; inputHint.Padding = new Padding(0, 4, 0, 0); motionGrid.Controls.Add(inputHint, 0, 10); motionGrid.SetColumnSpan(inputHint, 2); card.Controls.Add(motionGrid);
-            foreach (TextBox box in new TextBox[] { target, speedLimit, currentLimit }) box.TextChanged += delegate { ReferenceEdited(); };
-            foreach (ReferenceTextBox box in new ReferenceTextBox[] { target, speedLimit, currentLimit }) box.ApplyRequested += delegate { EnterReference(); };
+            motionGrid.Controls.Add(actions, 0, 13); motionGrid.SetColumnSpan(actions, 2);
+            inputHint.Dock = DockStyle.Fill; inputHint.ForeColor = UiTheme.Muted; inputHint.Margin = Padding.Empty; inputHint.Padding = new Padding(0, 4, 0, 0); motionGrid.Controls.Add(inputHint, 0, 14); motionGrid.SetColumnSpan(inputHint, 2); card.Controls.Add(motionGrid);
+            foreach (TextBox box in new TextBox[] { target, speedLimit, currentLimit, hybridKp, hybridKd, hybridSpeed, hybridFeed }) box.TextChanged += delegate { ReferenceEdited(); };
+            foreach (ReferenceTextBox box in new ReferenceTextBox[] { target, speedLimit, currentLimit, hybridKp, hybridKd, hybridSpeed, hybridFeed }) box.ApplyRequested += delegate { EnterReference(); };
             duration.TextChanged += delegate { UpdatePreview(); };
             frequencies.SelectedIndexChanged += delegate { UpdatePreview(); };
             modes.SelectedIndexChanged += delegate { curves.SetMode((MotionMode)modes.SelectedIndex); target.Text = modes.SelectedIndex == 0 ? "1" : modes.SelectedIndex == 2 ? "0.1" : "0"; UpdatePreview(); UpdateControls(); ShowSentReference(); };
@@ -549,11 +663,10 @@ namespace MotorHost
             if (motionGrid.RowStyles.Count < 10) return;
             if (lastModeRows == modes.SelectedIndex) return;
             lastModeRows = modes.SelectedIndex;
-            int[] optional = { 2, 3, 4 };
-            foreach (int row in optional)
+            for (int row = 2; row <= 8; row++)
             {
-                bool visible = row == 4 ? modes.SelectedIndex != 2 : modes.SelectedIndex == 1;
-                motionGrid.RowStyles[row].Height = visible ? (row == 2 ? 26 : 30) * DeviceDpi / 96f : 0;
+                motionGrid.RowStyles[row].Height = MotionRowHeight(row);
+                bool visible = motionGrid.RowStyles[row].Height > 0;
                 foreach (Control child in motionGrid.Controls) if (motionGrid.GetRow(child) == row) child.Visible = visible;
             }
         }
@@ -564,13 +677,17 @@ namespace MotorHost
             var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 6 };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             foreach (int height in new int[] { 38, 38, 76, 40, 28 }) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, height)); grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            settings.DropDownStyle = ComboBoxStyle.DropDownList; settings.Items.AddRange(new object[] { "查询关节 ID", "查询 MCUID", "修改关节 ID", "设置当前位置为零点" }); settings.SelectedIndex = 0;
+            settings.DropDownStyle = ComboBoxStyle.DropDownList; PopulateSettingChoices();
             grid.Controls.Add(LabelFor("查询 / 设置"), 0, 0); grid.Controls.Add(Choice(settings), 1, 0);
             newId.Minimum = 1; newId.Maximum = 255; newId.Value = 2;
             grid.Controls.Add(LabelFor("新 ID (十进制)"), 0, 1); grid.Controls.Add(new IdInputPanel(newId), 1, 1);
             settingHint.Dock = DockStyle.Fill; settingHint.ForeColor = UiTheme.Muted; settingHint.Padding = new Padding(0, 6, 0, 0); grid.Controls.Add(settingHint, 0, 2); grid.SetColumnSpan(settingHint, 2);
             ButtonStyle(executeSetting, "发送查询 / 设置", UiTheme.Accent); executeSetting.Click += delegate { ExecuteSettingClick(); }; grid.Controls.Add(executeSetting, 0, 3); grid.SetColumnSpan(executeSetting, 2);
-            var label = LabelFor("最近一次结果"); label.ForeColor = UiTheme.Muted; grid.Controls.Add(label, 0, 4); grid.SetColumnSpan(label, 2);
+            var label = LabelFor("最近一次结果"); label.ForeColor = UiTheme.Muted; grid.Controls.Add(label, 0, 4);
+            ButtonStyle(firmwareUpgradeButton, "固件升级…", UiTheme.Surface);
+            firmwareUpgradeButton.ForeColor = UiTheme.Ink;
+            firmwareUpgradeButton.Click += delegate { FirmwareUpgradeClick(); };
+            grid.Controls.Add(firmwareUpgradeButton, 1, 4);
             settingResult.Multiline = true; settingResult.ReadOnly = true; settingResult.Dock = DockStyle.Fill; settingResult.ScrollBars = ScrollBars.Vertical;
             settingResult.BackColor = UiTheme.SurfaceHover; settingResult.BorderStyle = BorderStyle.None; settingResult.ForeColor = UiTheme.InkSecondary;
             settingResult.Text = "连接设备后选择查询或设置。"; grid.Controls.Add(settingResult, 0, 5); grid.SetColumnSpan(settingResult, 2); card.Controls.Add(grid);
@@ -615,6 +732,7 @@ namespace MotorHost
             var card = Card("实时反馈"); right.Controls.Add(card, 0, 0);
             card.Padding = new Padding(12, 30, 12, 6); card.Margin = new Padding(0, 0, 0, 6);
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4, Margin = new Padding(0) };
+            feedbackTable = layout;
             for (int i = 0; i < 3; i++) layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22)); layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
@@ -656,24 +774,65 @@ namespace MotorHost
         }
         void BuildLog(TabPage page)
         {
-            var card = Card("通信日志"); card.Margin = new Padding(0); page.Controls.Add(card);
-            var actions = new TableLayoutPanel { Size = new Size(448, 30), Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120)); actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 142));
-            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100)); actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            followLog.Text = "跟随最新"; followLog.Checked = true; followLog.Dock = DockStyle.Fill; followLog.Margin = Padding.Empty;
-            followLog.TextAlign = ContentAlignment.MiddleLeft; followLog.CheckAlign = ContentAlignment.MiddleLeft;
-            var clear = new MotorHost.UiButton { Text = "清空", Dock = DockStyle.Fill, Margin = Padding.Empty,
-                TextAlign = ContentAlignment.MiddleCenter, FlatStyle = FlatStyle.Flat };
-            clear.FlatAppearance.BorderColor = UiTheme.Border; clear.ForeColor = UiTheme.InkSecondary;
+            var card = Card(""); card.Margin = new Padding(0); card.Padding = new Padding(8); page.Controls.Add(card);
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            card.Controls.Add(layout);
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                FlowDirection = FlowDirection.RightToLeft, WrapContents = true, Margin = new Padding(0, 0, 0, 4) };
+            followLog.Text = "跟随最新"; followLog.Checked = true;
+            var clear = new MotorHost.UiButton { Text = "清空", TextAlign = ContentAlignment.MiddleCenter };
+            UiButton.ToolbarSize(clear, 64);
+            clear.ForeColor = UiTheme.InkSecondary;
             clear.Click += delegate { ClearLog(); };
             canAutoLog.Text = "CAN 自动存盘"; usartAutoLog.Text = "USART 自动存盘";
-            foreach (var option in new[] { canAutoLog, usartAutoLog }) { option.Dock = DockStyle.Fill; option.Margin = Padding.Empty; option.TextAlign = ContentAlignment.MiddleLeft; }
-            actions.Controls.Add(canAutoLog, 0, 0); actions.Controls.Add(usartAutoLog, 1, 0);
-            actions.Controls.Add(followLog, 2, 0); actions.Controls.Add(clear, 3, 0); card.Controls.Add(actions);
-            Action alignActions = delegate { actions.Location = new Point(card.ClientSize.Width - card.Padding.Right - actions.Width, 8); };
-            card.SizeChanged += delegate { alignActions(); }; alignActions();
+            actions.Controls.Add(clear);
+            foreach (var option in new[] { followLog, usartAutoLog, canAutoLog })
+            {
+                option.AutoSize = true;
+                option.Margin = new Padding(6, 8, 6, 2);
+                option.TextAlign = ContentAlignment.MiddleLeft;
+                actions.Controls.Add(option);
+            }
+            var options = new[] { followLog, usartAutoLog, canAutoLog };
+            var compactOptions = new MotorHost.UiButton { Text = "日志选项 ▾", Name = "CompactLogOptions", Visible = false };
+            UiButton.ToolbarSize(compactOptions, 104);
+            actions.Controls.Add(compactOptions);
+            compactOptions.Click += delegate
+            {
+                var menu = new ContextMenuStrip { Font = Font };
+                foreach (CheckBox option in options)
+                {
+                    CheckBox setting = option;
+                    var item = new ToolStripMenuItem(setting.Text) { Checked = setting.Checked, CheckOnClick = true };
+                    item.Click += delegate { setting.Checked = item.Checked; };
+                    menu.Items.Add(item);
+                }
+                menu.Closed += delegate { if (compactOptions.IsHandleCreated) compactOptions.BeginInvoke(new Action(menu.Dispose)); else menu.Dispose(); };
+                menu.Show(compactOptions, new Point(0, compactOptions.Height));
+            };
+            Action fitActions = delegate {
+                bool compact = card.ClientSize.Width < DisplayLayout.Pixels(475, DeviceDpi) &&
+                    card.ClientSize.Height < DisplayLayout.Pixels(225, DeviceDpi);
+                int dpi = DeviceDpi;
+                int inset = DisplayLayout.Pixels(compact ? 3 : 8, dpi);
+                int row = DisplayLayout.Pixels(compact ? 24 : 30, dpi);
+                int margin = DisplayLayout.Pixels(compact ? 1 : 2, dpi);
+                card.Padding = new Padding(inset);
+                actions.Margin = new Padding(0, 0, 0, DisplayLayout.Pixels(compact ? 2 : 4, dpi));
+                foreach (var button in new[] { clear, compactOptions })
+                {
+                    button.Height = row;
+                    button.Margin = new Padding(DisplayLayout.Pixels(3, dpi), margin, DisplayLayout.Pixels(3, dpi), margin);
+                }
+                compactOptions.Visible = compact;
+                foreach (CheckBox option in options) option.Visible = !compact;
+            };
+            card.SizeChanged += delegate { fitActions(); };
+            card.VisibleChanged += delegate { if (card.Visible) fitActions(); };
+            layout.Controls.Add(actions, 0, 0);
             logGrid.Dock = DockStyle.Fill; logGrid.BackgroundColor = UiTheme.Surface; logGrid.BorderStyle = BorderStyle.None;
             logGrid.AllowUserToAddRows = logGrid.AllowUserToDeleteRows = logGrid.AllowUserToResizeRows = false;
             logGrid.ReadOnly = true; logGrid.RowHeadersVisible = false; logGrid.AutoGenerateColumns = false;
@@ -693,7 +852,22 @@ namespace MotorHost
                 logGrid.Columns.Add(column);
             }
             ConfigureVirtualLog();
-            card.Controls.Add(logGrid);
+            layout.Controls.Add(logGrid, 0, 1);
+        }
+
+        void ApplyLogTableDpi()
+        {
+            if (logGrid.Columns.Count < 5) return;
+            int dpi = DeviceDpi;
+            int[] widths = { 100, 44, 60, 40 };
+            for (int i = 0; i < widths.Length; i++)
+                logGrid.Columns[i].Width = DisplayLayout.Pixels(widths[i], dpi);
+            logGrid.RowTemplate.Height = DisplayLayout.Pixels(27, dpi);
+            logGrid.ColumnHeadersHeight = DisplayLayout.Pixels(22, dpi) + 10;
+            int bytes = Math.Max(16, measuredPayloadBytes);
+            int dataWidth = TextRenderer.MeasureText(Protocol.Hex(new byte[bytes], true), logGrid.DefaultCellStyle.Font,
+                Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width;
+            logGrid.Columns[4].MinimumWidth = dataWidth + DisplayLayout.Pixels(18, dpi);
         }
     }
 }

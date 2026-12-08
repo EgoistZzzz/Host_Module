@@ -54,7 +54,7 @@ namespace PhaseCurrentHost
                 measurePending = true;
                 BeginInvoke(new MethodInvoker(delegate {
                     measurePending = false;
-                    if (IsDisposed || !Visible || ClientSize.Width < 250) return;
+                    if (IsDisposed || !Visible || ClientSize.Width < 1) return;
                     int bottom = 0;
                     foreach (Control item in Controls)
                         if (item.Visible) bottom = Math.Max(bottom, item.Bottom + item.Margin.Bottom);
@@ -89,7 +89,7 @@ namespace PhaseCurrentHost
         public UsartView()
         {
             Text = "电机调试上位机 · CAN / USART"; Font = new Font("Microsoft YaHei UI", 9.5F);
-            AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96, 96); Dock = DockStyle.Fill;
+            AutoScaleMode = AutoScaleMode.Inherit; Dock = DockStyle.Fill;
             BackColor = Color.FromArgb(242, 245, 249);
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(3) };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28)); Controls.Add(root);
@@ -331,7 +331,6 @@ namespace PhaseCurrentHost
             connect.Enabled = !busy && !closing;
             connect.Text = busy ? "处理中…" : s.Running ? "断开连接" : "连接";
             bool logic = SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile;
-            if (ConnectionBar.WrapContents == logic) ConnectionBar.WrapContents = !logic;
             baudField.Visible = SourceKind != InputSource.Replay;
             serialOptions.Visible = !logic;
             ports.Parent.Visible = refresh.Visible = true;

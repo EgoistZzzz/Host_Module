@@ -26,6 +26,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildNative.ps1 -Test
 
 ```powershell
 .\MotorHost.exe --style-ui-smoke 'tests\results\style'
+.\MotorHost.exe --display-ui-smoke 'tests\results\display'
 .\MotorHost.exe --module-ui-smoke 'tests\results\module'
 .\MotorHost.exe --ui-smoke 'tests\results\full'
 ```
@@ -37,7 +38,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\BuildNative.ps1 -Test
 - 通信写入、状态机在后台执行；绘图操作不改变控制发送。
 - Enter/应用只在运行中提交整组参考；编辑不自动发送，更新不重新使能、不延长运行时限。
 - CAN/USART 连接、采集和缓存独立。暂停只冻结显示，清标签不清数据。
-- 电机配置绑定各自的限幅、帧格式和启停规则；40H 停止只取消发送，不伪造禁能帧。
+- 协议、反馈布局和软件限额保持一致；经典 CAN 停止只取消发送，不伪造禁能帧或使能回读。
+- 固件升级的事务和单次写入边界由 CAN 工作线程维护；模拟升级通过不能视为实机安装验收。
 - CH 名称表示线上列下标；不根据数值猜字段含义。TIMER 校正保留原始值，其方向假设和同步限制见文档。
 - 自动日志开关与手动录波独立。自动诊断收尾不得持有接收锁等待磁盘。
 

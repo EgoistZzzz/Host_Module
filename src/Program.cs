@@ -1,6 +1,8 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Windows.Forms;
+
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MotorHost
 {
@@ -17,6 +19,19 @@ namespace MotorHost
                     form.Shown += async delegate {
                         try { await form.RunStyleUiSmoke(output); }
                         catch (Exception ex) { code = 1; form.SaveScreenshot(Path.Combine(output, "failure.png")); File.WriteAllText(Path.Combine(output, "style-ui-smoke.txt"), "FAIL: " + ex); }
+                        finally { form.Close(); }
+                    };
+                    Application.Run(form);
+                }
+                return code;
+            }
+            if (args.Length == 2 && args[0] == "--display-ui-smoke")
+            {
+                string output = Path.GetFullPath(args[1]); Directory.CreateDirectory(output); int code = 0;
+                using (var form = new MainForm(true)) {
+                    form.Shown += async delegate {
+                        try { await form.RunDisplayUiSmoke(output); }
+                        catch (Exception ex) { code = 1; File.WriteAllText(Path.Combine(output, "display-ui-smoke.txt"), "FAIL: " + ex); form.SaveScreenshot(Path.Combine(output, "display-failure.png")); }
                         finally { form.Close(); }
                     };
                     Application.Run(form);

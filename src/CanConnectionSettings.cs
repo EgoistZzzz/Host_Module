@@ -18,11 +18,11 @@ namespace MotorHost
         public readonly bool Brs;
         public readonly MotorProfile Profile;
         public CanConnectionSettings(int nominalBitRate, int dataBitRate, int serialBaudRate, bool brs)
-            : this(nominalBitRate, dataBitRate, serialBaudRate, brs, MotorProfile.P125) { }
+            : this(nominalBitRate, dataBitRate, serialBaudRate, brs, MotorProfile.CiH408) { }
         public CanConnectionSettings(int nominalBitRate, int dataBitRate, int serialBaudRate, bool brs, MotorProfile profile)
         {
             if (profile == null) throw new ArgumentNullException("profile");
-            if (!profile.Fd && brs) throw new ArgumentException("40H 使用经典 CAN，不支持 BRS。");
+            if (!profile.Fd && brs) throw new ArgumentException("CAN 2.0B 不支持 BRS。");
             Profile = profile;
             if (Array.IndexOf(nominalRates, nominalBitRate) < 0 || Array.IndexOf(dataRates, dataBitRate) < 0 ||
                 Array.IndexOf(serialRates, serialBaudRate) < 0) throw new ArgumentException("请选择列表中支持的 CAN / 串口速率。");
@@ -35,7 +35,7 @@ namespace MotorHost
         }
         public CanFrame FormatFrame(CanFrame frame)
         {
-            if (frame.Fd != Profile.Fd) throw new ArgumentException("报文格式与电机配置不匹配。");
+            if (frame.Fd != Profile.Fd) throw new ArgumentException("报文格式与所选协议不匹配。");
             return new CanFrame(frame.Id, frame.Data, frame.Fd, frame.Fd && Brs);
         }
         public static string RateText(int rate)
@@ -43,7 +43,7 @@ namespace MotorHost
                 (rate / 1000.0).ToString("0.###", CultureInfo.InvariantCulture) + " kbit/s"; }
         public string Summary
         {
-            get { return Profile.Name + (Profile.Fd ? " · CAN FD" : " · CAN 2.0") + " · 标准帧 · 仲裁 " + RateText(NominalBitRate) +
+            get { return Profile.Name + " · 标准帧 · 仲裁 " + RateText(NominalBitRate) +
                 (Profile.Fd ? " · 数据 " + RateText(DataBitRate) + " · BRS " + (Brs ? "开启" : "关闭") : "") + " · 串口 " + SerialBaudRate + " 8N1"; }
         }
     }

@@ -157,9 +157,9 @@ namespace MotorHost
                             connect.PointToScreen(Point.Empty).X == usartConnect.PointToScreen(Point.Empty).X &&
                             refresh.PointToScreen(Point.Empty).X == usartRefresh.PointToScreen(Point.Empty).X,
                             "CAN/USART 对应按钮尺寸或位置不一致");
-                        var motorField = motorProfiles.Parent;
+                        var motorField = canProtocols.Parent;
                         ModuleCheck(((TableLayoutPanel)motorField.Parent).GetRowSpan(motorField) == 2 &&
-                            motorField.Right < canDot.Parent.Left, "电机选择框未放在两行之前");
+                            motorField.Right < canDot.Parent.Left, "协议选择框未放在两行之前");
                         var editor = ScopeControl<TextBox>(usart.ConnectionBar, "UsartBaudEditor");
                         editor.Text = "12000000"; ModuleCheck(baudModel.Text == editor.Text, "编辑未同步到波特率模型");
                         baudModel.SelectedItem = "15000000"; ModuleCheck(editor.Text == "15000000", "选择项未同步到编辑框");
@@ -185,9 +185,9 @@ namespace MotorHost
             SelectForSmoke(source, 0); baudModel.Text = "12000000"; sampleRate.Value = 20000; logicChannel.Value = 4;
             SelectForSmoke(modes, 0); await Task.Delay(100);
             SaveScreenshot(Path.Combine(output, "flat-default.png"));
-            using (var menu = ChoiceMenu(motorProfiles, motorProfiles.Parent.Width)) {
+            using (var menu = ChoiceMenu(canProtocols, canProtocols.Parent.Width)) {
                 foreach (ToolStripItem item in menu.Items) ModuleCheck(item.TextAlign == ContentAlignment.MiddleLeft, "展开菜单未靠左");
-                menu.Show(motorProfiles.Parent, new Point(0, motorProfiles.Parent.Height));
+                menu.Show(canProtocols.Parent, new Point(0, canProtocols.Parent.Height));
                 await Task.Delay(60);
                 using (var bitmap = new Bitmap(menu.Width, menu.Height)) {
                     menu.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));

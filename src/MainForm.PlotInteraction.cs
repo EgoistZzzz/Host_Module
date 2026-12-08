@@ -25,7 +25,7 @@ namespace MotorHost
             Size original = ClientSize; int oldWindow = curves.WindowSeconds;
             curves.SetMode(MotionMode.Position); curves.WindowSeconds = 10; curves.SetExpanded(true);
             curves.SetManualScaling(true); curves.SyncXAxes = false;
-            var feedback = new Feedback { Mode = 3 };
+            var feedback = new Feedback { Mode = 3, Profile = SelectedProtocol };
             for (int i = 0; i <= 100; i++)
             {
                 feedback.Position = (i - 50) / 25f; feedback.Speed = (i - 50) / 100f; feedback.Iq = (i - 50) / 250f;

@@ -28,6 +28,171 @@ public static class HostTests
         public void Dispose() { Session.Dispose(); }
     }
 
+    static FirmwareImage SampleFirmware()
+    {
+        return new FirmwareImage(new byte[] { 0, 0x20, 0, 0x20, 9, 0, 4, 8, 0, 0xBF, 0x70, 0x47 });
+    }
+
+    static string HexRecord(int kind, int address, params byte[] payload)
+    {
+        var data = new byte[payload.Length + 5];
+        data[0] = (byte)payload.Length;
+        data[1] = (byte)(address >> 8);
+        data[2] = (byte)address;
+        data[3] = (byte)kind;
+        Array.Copy(payload, 0, data, 4, payload.Length);
+        int sum = 0; foreach (byte value in data) sum += value;
+        data[data.Length - 1] = (byte)-sum;
+        return ":" + BitConverter.ToString(data).Replace("-", "") + "\n";
+    }
+
+    static void VerifyFirmwareUpgrade()
+    {
+        Test("firmware version detection verifies H757 and E518 code paths and ignores ambiguous or broken matches", delegate {
+            // A Thumb BL at offset 50 or 52 targets the byte-reversal routine at offset 24.
+            var h7 = new byte[104];
+            var e51 = new byte[104];
+            var h7Reverse = new byte[] { 0x00, 0xBA, 0x70, 0x47 };
+            var e51Reverse = new byte[] { 0x0A, 0xBA, 0x01, 0xBA, 0x10, 0x46, 0x70, 0x47 };
+            var h7Version = new byte[] {
+                0xB0, 0xB5, 0x40, 0xF6, 0x96, 0x20, 0xC7, 0xF6, 0x0E, 0x50, 0xFF, 0xF7, 0xF1, 0xFF,
+                0x4A, 0xF2, 0x80, 0x51, 0xC2, 0xF2, 0x01, 0x41, 0x09, 0x68, 0x09, 0x68, 0x81, 0x42, 0x08, 0xBF,
+                0xB0, 0xBD, 0x04, 0x46, 0x02, 0xF0, 0xE3, 0xFE, 0x49, 0xF2, 0x00, 0x05, 0xC0, 0xF6, 0x01, 0x05 };
+            var e51Version = new byte[] {
+                0xB0, 0xB5, 0x4A, 0xF2, 0x69, 0x00, 0xC3, 0xF6, 0x0C, 0x40, 0x00, 0x21, 0xFF, 0xF7, 0xF0, 0xFF,
+                0x4B, 0xF2, 0x44, 0x02, 0xC2, 0xF2, 0x01, 0x02, 0x12, 0x68, 0x4C, 0xF6, 0x58, 0x65, 0x12, 0x68,
+                0xC2, 0xF2, 0x01, 0x05, 0x8A, 0x42, 0xC5, 0xE9, 0x00, 0x01, 0x08, 0xBF, 0xB0, 0xBD };
+            h7Reverse.CopyTo(h7, 24);
+            e51Reverse.CopyTo(e51, 24);
+            h7Version.CopyTo(h7, 40);
+            e51Version.CopyTo(e51, 40);
+            Equal(FirmwareVersionDetector.Detect(h7), "7D.0E.0A.96");
+            Equal(FirmwareVersionDetector.Detect(e51), "3C.0C.A0.69");
+            h7[44] = 0x97;
+            Equal(FirmwareVersionDetector.Detect(h7), "7D.0E.0A.97");
+            var ambiguous = new byte[h7.Length + e51.Length];
+            h7.CopyTo(ambiguous, 0);
+            e51.CopyTo(ambiguous, h7.Length);
+            Equal(FirmwareVersionDetector.Detect(ambiguous), null);
+            h7[24] = 0x01;
+            e51[54] = 0xF1;
+            Equal(FirmwareVersionDetector.Detect(h7), null);
+            Equal(FirmwareVersionDetector.Detect(e51), null);
+            Equal(SampleFirmware().DetectedVersion, null);
+        });
+        Test("firmware image validates Intel HEX addressing and checksum and pads for GD32E518", delegate {
+            string baseRecord = HexRecord(4, 0, 8, 4);
+            string vector = HexRecord(0, 0, 0, 0x20, 0, 0x20, 9, 0, 4, 8, 0, 0xBF, 0x70, 0x47);
+            string eof = HexRecord(1, 0);
+            var image = FirmwareImage.LoadHex(new StringReader(baseRecord + vector + eof));
+            Equal(image.Length, 16); Equal(image.Blocks, 2);
+            Equal(image.Crc, SampleFirmware().Crc);
+            string itcmVector = HexRecord(0, 0, 0, 0x10, 0, 0, 9, 0, 4, 8, 0, 0xBF, 0x70, 0x47);
+            Equal(FirmwareImage.LoadHex(new StringReader(baseRecord + itcmVector + eof)).Length, 16);
+            Equal(FirmwareImage.Crc16(System.Text.Encoding.ASCII.GetBytes("123456789")), (ushort)0x4B37);
+            var block = new byte[16]; image.FillBlock(1, block);
+            for (int i = 3; i < 15; i++) Equal(block[i], (byte)0xFF);
+            foreach (string bad in new[] { vector + eof, baseRecord + vector, baseRecord + vector + vector + eof,
+                baseRecord + vector.Replace("BF", "BE") + eof })
+            {
+                bool rejected = false;
+                try { FirmwareImage.LoadHex(new StringReader(bad)); } catch (InvalidDataException) { rejected = true; }
+                Assert(rejected, "invalid HEX accepted");
+            }
+        });
+        Test("firmware upgrade uses stop, read, checked blocks, commit and verified post-reset status", delegate {
+            using (var h = new Harness(MotorProfile.CiH408.DefaultSettings))
+            {
+                string status = null; h.Session.FirmwareProgress += delegate(string text) { status = text; };
+                int firstWrite = h.Device.TestTrace.Count;
+                const string version = "7D.0E.0A.97";
+                h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion(version), h.Now);
+                Equal(h.Session.State, SessionState.UpgradingFirmware);
+                h.Advance(3500);
+                Equal(h.Session.State, SessionState.Idle);
+                Assert(status.Contains("固件升级完成") && status.Contains(version), status);
+                string[] sequence = { "d00121000", "d401101", "d401502", "d401603", "d401A040000",
+                    "d401A040001", "d401105", "d401101", "d401106", "d401107" };
+                Equal(h.Device.TestTrace.Count - firstWrite, sequence.Length);
+                for (int i = 0; i < sequence.Length; i++)
+                    Assert(h.Device.TestTrace[firstWrite + i].StartsWith(sequence[i], StringComparison.Ordinal),
+                        "Unexpected upgrade frame " + h.Device.TestTrace[firstWrite + i]);
+            }
+        });
+        Test("version mismatch and missing stop acknowledgement never send erase requests", delegate {
+            foreach (bool dropStop in new[] { false, true })
+                using (var h = new Harness())
+                {
+                    h.Device.DropStopAck = dropStop;
+                    h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.0D.16.97"), h.Now);
+                    h.Advance(1200);
+                    Equal(h.Session.State, SessionState.Idle);
+                    Assert(!h.Device.TestTrace.Exists(delegate(string tx) { return tx.StartsWith("d401502"); }), "upgrade started");
+                }
+        });
+        Test("V1.6 erase progress is polled before sending blocks", delegate {
+            using (var h = new Harness())
+            {
+                h.Device.Firmware.ProgressiveErase = true;
+                string status = null; h.Session.FirmwareProgress += delegate(string text) { status = text; };
+                int writeStart = h.Device.TestTrace.Count;
+                h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.0E.0A.97"), h.Now);
+                h.Advance(120);
+                Assert(status.Contains("25%"), status);
+                Assert(!h.Device.TestTrace.Exists(delegate(string tx) { return tx.StartsWith("d401A04"); }), "sent upgrade data before erase completed");
+                h.Advance(3500);
+                List<string> sent = h.Device.TestTrace.GetRange(writeStart, h.Device.TestTrace.Count - writeStart);
+                Equal(sent[2], "d4015027D0E0A97");
+                for (int i = 4; i <= 6; i++) Equal(sent[i], sent[3]);
+                Assert(sent[7].StartsWith("d401A040000"), "first block did not follow completed erase");
+                Assert(status.Contains("固件升级完成"), status);
+            }
+        });
+        Test("V1.6 installed version without completion acknowledgement is reported distinctly", delegate {
+            using (var h = new Harness())
+            {
+                h.Device.Firmware.DropStatusAck = true;
+                string status = null; h.Session.FirmwareProgress += delegate(string text) { status = text; };
+                h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.0E.0A.97"), h.Now);
+                h.Advance(3500);
+                Equal(h.Session.State, SessionState.Disconnected);
+                Assert(status.Contains("已读回目标版本 7D.0E.0A.97") && status.Contains("未确认升级标志"), status);
+                Equal(h.Device.TestTrace.FindAll(delegate(string tx) { return tx == "d401106"; }).Count, 1);
+            }
+        });
+        Test("block timeout and operator cancellation never send commit", delegate {
+            foreach (bool cancel in new[] { false, true })
+                using (var h = new Harness())
+                {
+                    h.Device.Firmware.DropBlockAck = true;
+                    h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.0E.0A.97"), h.Now);
+                    h.Advance(50);
+                    h.Device.Inject(new CanFrame(0x401, new byte[] { 0x84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, true, false));
+                    if (cancel) h.Session.Stop(1, "用户停止", h.Now, false);
+                    h.Advance(1700);
+                    Equal(h.Session.State, SessionState.Idle);
+                    Assert(!h.Device.TestTrace.Contains("d401105"), "commit sent after timeout, bad echo or cancel");
+                    Equal(h.Device.TestTrace.FindAll(delegate(string tx) { return tx.StartsWith("d401A04"); }).Count, 1);
+                }
+        });
+        Test("commit is never resent and old version leaves an unconfirmed installation", delegate {
+            foreach (bool old in new[] { false, true })
+                using (var h = new Harness())
+                {
+                    h.Device.Firmware.DropCommitAck = true;
+                    h.Device.Firmware.KeepOldVersion = old;
+                    string result = null; h.Session.FirmwareProgress += delegate(string text) { result = text; };
+                    h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.0E.0A.97"), h.Now);
+                    h.Advance(19300);
+                    Equal(h.Session.State, old ? SessionState.Disconnected : SessionState.Idle);
+                    Assert(result.Contains(old ? "仍报告 7D.0E.0A.96" : "固件升级完成"), result);
+                    if (old) Assert(result.Contains("未确认安装目标版本 7D.0E.0A.97"), result);
+                    Equal(h.Device.TestTrace.FindAll(delegate(string tx) { return tx == "d401105"; }).Count, 1);
+                    Equal(h.Device.TestTrace.Contains("d401106"), !old);
+                }
+        });
+    }
+
     public static int Main()
     {
         try
@@ -48,13 +213,13 @@ public static class HostTests
             });
             Test("reject nonfinite and out-of-range physical inputs", delegate {
                 Reject(delegate { Speed(float.NaN, 5); }); Reject(delegate { Speed(float.PositiveInfinity, 5); });
-                Reject(delegate { Speed(101, 5); }); Reject(delegate { Speed(1, double.NaN); });
+                Speed(1000, 5); Reject(delegate { Speed(1000.1f, 5); }); Reject(delegate { Speed(1, double.NaN); });
                 Reject(delegate { new MotionCommand(0, MotionMode.Speed, 1, 1, 1, 5); });
                 Reject(delegate { new MotionCommand(256, MotionMode.Speed, 1, 1, 1, 5); });
                 Reject(delegate { new MotionCommand(1, MotionMode.Position, 361, 1, 1, 5); });
                 Reject(delegate { new MotionCommand(1, MotionMode.Position, 0, 0, 1, 5); });
                 Reject(delegate { new MotionCommand(1, MotionMode.Speed, 1, 1, 0, 5); });
-                Reject(delegate { new MotionCommand(1, MotionMode.Speed, 1, 1, 151, 5); });
+                Reject(delegate { new MotionCommand(1, MotionMode.Speed, 1, 1, 327.68f, 5); });
             });
             Test("FD physical lengths and classic limits", delegate {
                 Equal(Protocol.LengthToDlc(12), 9); Equal(Protocol.LengthToDlc(16), 10);
@@ -137,7 +302,7 @@ public static class HostTests
             });
             Test("golden current -0.5 A and sequence; six physical bytes", delegate {
                 Equal(new MotionCommand(1, MotionMode.Current, -.5f, 1, 1, 5, 100).Frame(7).ToSlcan(), "d001614BF00000007");
-                Reject(delegate { new MotionCommand(1, MotionMode.Current, -151, 1, 1, 5); });
+                Reject(delegate { new MotionCommand(1, MotionMode.Current, -327.68f, 1, 1, 5); });
                 Reject(delegate { new MotionCommand(1, MotionMode.Current, float.NaN, 1, 1, 5); });
                 using (var h = new Harness()) {
                     h.Session.Start(new MotionCommand(1, MotionMode.Current, -.5f, 1, 1, 1, 100), h.Now); h.Advance(140);
@@ -228,10 +393,111 @@ public static class HostTests
                     Equal(h.Device.TestTrace.FindAll(delegate(string s) { return s == "d0013020102"; }).Count, 1); }
             });
             Test("unsupported settings rejected before bus write", delegate {
-                using (var h = new Harness()) foreach (SettingKind kind in new SettingKind[] { SettingKind.ResetId, SettingKind.FanOn, SettingKind.FanOff, SettingKind.QueryVersion }) {
+                using (var h = new Harness()) foreach (SettingKind kind in new SettingKind[] { SettingKind.ResetId, SettingKind.FanOn, SettingKind.FanOff }) {
                     int count = h.Device.TestTrace.Count; bool blocked = false;
                     try { h.Session.ExecuteSetting(new SettingCommand(kind, 1, 2), h.Now); } catch (InvalidOperationException) { blocked = true; }
                     Assert(blocked, "unsupported command sent"); Equal(h.Device.TestTrace.Count, count); Equal(h.Session.State, SessionState.Idle); }
+            });
+            Test("display geometry fits scaled small and offset work areas without invalid split limits", delegate {
+                foreach (int dpi in new[] { 96, 120, 144, 192 })
+                    foreach (var area in new[] { new System.Drawing.Rectangle(0, 0, 1366, 728),
+                        new System.Drawing.Rectangle(-1280, -50, 1280, 672), new System.Drawing.Rectangle(1920, 40, 1920, 1040) })
+                    {
+                        var requested = new System.Drawing.Rectangle(area.Right - 70, area.Bottom - 20, 2200, 1600);
+                        var fitted = DisplayLayout.Fit(requested, area, dpi);
+                        Assert(area.Contains(fitted), "window or title bar outside operating area");
+                        var minimum = DisplayLayout.Minimum(area, dpi);
+                        Assert(fitted.Width >= minimum.Width && fitted.Height >= minimum.Height, "minimum exceeds work area");
+                        int space = fitted.Width - DisplayLayout.Pixels(10, dpi);
+                        var panels = DisplayLayout.PaneMinimums(space, dpi);
+                        Assert(panels.Width > 0 && panels.Height > 0 && panels.Width + panels.Height <= space, "invalid split limits");
+                    }
+                Equal(DisplayLayout.Scale(1800, 144, 96), 1200);
+            });
+            Test("CiH408 and E V1.2 hybrid commands match the protocol bit layouts", delegate {
+                var fd = new MotionCommand(1, MotionMode.Hybrid, 10, 1, 1, 0, 50, MotorProfile.CiH408, 10, 2.5f, -2, -2);
+                Equal(fd.Frame(7).ToSlcan(), "d001A110064001941200000C0000000FFFE07");
+                var e = new MotionCommand(1, MotionMode.Hybrid, 0, 1, 1, 0, 200, MotorProfile.Can20B, 1000, 10, 0, 50);
+                Equal(e.Frame(7).ToSlcan(), "t00180FFE117FFF7FF954");
+                Reject(delegate { new MotionCommand(1, MotionMode.Hybrid, 0, 1, 1, 0, 50, MotorProfile.CiH408, 1.05f); });
+                Reject(delegate { new MotionCommand(1, MotionMode.Hybrid, 0, 1, 1, 0, 200, MotorProfile.Can20B, 2001); });
+            });
+            Test("E V1.2 planetary feedback decodes packed 16/12/12 fields and half-degree temperatures", delegate {
+                var frame = new CanFrame(1, new byte[] { 0x20, 0xFF, 0xFF, 0x00, 0x0F, 0xFF, 101, 104 }, false, false);
+                Feedback planet = Feedback.Decode(frame, MotorProfile.Can20BPlanetary);
+                Assert(planet.HasTemperature && planet.Position > 359 && planet.Speed < -200, "wrong planetary fields");
+                Equal(planet.Iq, 200f); Equal(planet.MotorTemperature, 25.5f); Equal(planet.MosTemperature, 27f);
+                Feedback harmonic = Feedback.Decode(frame, MotorProfile.Can20B);
+                Assert(!harmonic.HasTemperature && harmonic.Iq != planet.Iq, "same payload decoded with incorrect layout");
+                Equal(planet.Mode, -1);
+            });
+            Test("the selected protocol queries the correct status, position and firmware version without writes", delegate {
+                using (var h = new Harness(MotorProfile.Can20BPlanetary.DefaultSettings))
+                {
+                    SettingResult last = null; h.Session.SettingReceived += delegate(SettingResult r) { last = r; };
+                    h.Session.ExecuteSetting(new SettingCommand(SettingKind.QueryVersion, 1, 2, MotorProfile.Can20BPlanetary), h.Now);
+                    h.Advance(300);
+                    Assert(last != null && last.Text.Contains("28.00.00.01"), "E V1.2 version reply was dropped");
+                    Equal(h.Device.TestTrace[3], "t401801FFFFFFFFFFFFFF");
+                    h.Session.ExecuteSetting(new SettingCommand(SettingKind.QueryPosition, 1, 2, MotorProfile.Can20BPlanetary), h.Now);
+                    h.Advance(300);
+                    Assert(last != null && last.Kind == SettingKind.QueryPosition && last.Text.Contains("当前位置"), "E V1.2 position reply was dropped");
+                    Equal(h.Device.TestTrace[4], "t0018E001000000000000"); Equal(h.Session.MotionTxCount, 0L);
+                    Refuse(delegate { h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("28.00.00.02"), h.Now); });
+                }
+                using (var h = new Harness(MotorProfile.CiH408.DefaultSettings))
+                {
+                    SettingResult last = null; h.Session.SettingReceived += delegate(SettingResult r) { last = r; };
+                    h.Session.ExecuteSetting(new SettingCommand(SettingKind.QueryStatus, 1, 2, MotorProfile.CiH408), h.Now);
+                    h.Advance(300); Equal(h.Device.TestTrace[4], "d001117");
+                    Assert(last != null && last.Kind == SettingKind.QueryStatus && h.Session.LastFeedback != null, "CiH408 status reply was dropped");
+                    Equal(h.Session.MotionTxCount, 0L);
+                }
+            });
+            VerifyFirmwareUpgrade();
+            Test("firmware version uses one read-only CAN FD request and accepts the selected profile reply", delegate {
+                using (var h = new Harness(MotorProfile.CiH408.DefaultSettings))
+                {
+                    var command = new SettingCommand(SettingKind.QueryVersion, 1, 2, MotorProfile.CiH408);
+                    Equal(SendPreview.Fields(command.Frame())[0].Name, "指令：查询版本号");
+                    SettingResult result = null; h.Session.SettingReceived += delegate(SettingResult r) { result = r; };
+                    int writes = h.Device.TestTrace.Count;
+                    h.Session.ExecuteSetting(command, h.Now);
+                    h.Advance(1010);
+                    Equal(h.Session.State, SessionState.Idle);
+                    Equal(h.Device.TestTrace.Count, writes + 1);
+                    Equal(h.Device.TestTrace[writes], "d401101");
+                    Assert(result != null && result.Success && result.Kind == SettingKind.QueryVersion, "version reply not accepted");
+                    const string version = "7D.0E.0A.96";
+                    Equal(result.Text, "关节 1 固件版本：" + version);
+                    Equal(result.NewId, 0);
+                }
+                var classic = new SettingCommand(SettingKind.QueryVersion, 1, 2, MotorProfile.Can20B);
+                Equal(classic.Frame().ToSlcan(), "t401801FFFFFFFFFFFFFF");
+            });
+            Test("firmware version filters malformed and unrelated replies and times out without a retry", delegate {
+                using (var h = new Harness())
+                {
+                    h.Device.DropSettingAck = true;
+                    string stateText = null; h.Session.StateChanged += delegate(SessionState state, string text) { stateText = text; };
+                    int replies = 0; h.Session.SettingReceived += delegate { replies++; };
+                    int writes = h.Device.TestTrace.Count;
+                    h.Session.ExecuteSetting(new SettingCommand(SettingKind.QueryVersion, 2, 1), h.Now);
+                    var version = new byte[] { 0x81, 0x7D, 0x0E, 0x00, 0x96 };
+                    h.Device.Inject(new CanFrame(0x401, version, true, true));
+                    h.Device.Inject(new CanFrame(0x402, version, false, false));
+                    h.Device.Inject(new CanFrame(0x402, new byte[] { 0x01 }, true, false));
+                    h.Device.Inject(new CanFrame(0x402, new byte[] { 0x81, 0x7D, 0x0E, 0x96 }, true, true));
+                    h.Advance(20);
+                    Equal(h.Session.State, SessionState.Servicing);
+                    h.Advance(1000);
+                    Equal(h.Session.State, SessionState.Idle);
+                    Assert(stateText.Contains("版本查询超时"), "missing version timeout");
+                    h.Device.Inject(new CanFrame(0x402, version, true, true)); h.Advance(20);
+                    Equal(replies, 0);
+                    Equal(h.Device.TestTrace.Count, writes + 1);
+                    Equal(h.Device.TestTrace[writes], "d402101");
+                }
             });
             Test("settings cannot interrupt an active run; stop cancels waiting Flash request", delegate {
                 using (var h = new Harness()) { h.Run(); bool blocked = false;
@@ -242,13 +508,14 @@ public static class HostTests
                     Assert(!h.Device.TestTrace.Contains("d001103"), "cancelled setting sent later"); Equal(h.Session.State, SessionState.Idle); }
             });
             Test("test-frame selectors match protocol 5.2", delegate {
-                for (int i = 0; i <= 4; i++) Equal(ReplyText.SelectTestFrame(1, i).ToSlcan(), "d0012200" + i);
-                Reject(delegate { ReplyText.SelectTestFrame(1, 5); }); Reject(delegate { ReplyText.SelectTestFrame(0, 1); });
+                for (int i = 0; i <= 5; i++) Equal(ReplyText.SelectTestFrame(1, i).ToSlcan(), "d0012200" + i);
+                Reject(delegate { ReplyText.SelectTestFrame(1, 6); }); Reject(delegate { ReplyText.SelectTestFrame(0, 1); });
             });
             Test("test frames decode signed scaled integers, floats, sequence and raw gain", delegate {
                 string a1 = ReplyText.Describe(ReplyText.TestExample(1, 1)); Assert(a1.Contains("-10 / -20") && a1.Contains("0.25") && a1.Contains("前馈力矩: -1"), "A1 decode");
                 string a2 = ReplyText.Describe(ReplyText.TestExample(1, 2)); Assert(a2.Contains("-0.5 A") && a2.Contains("-0.25 A") && a2.Contains("26.5 / 27.5") && a2.Contains("0x07"), "A2 decode");
                 string a3 = ReplyText.Describe(ReplyText.TestExample(1, 3)); Assert(a3.Contains("12.5") && a3.Contains("192.5"), "A3 decode");
+                Assert(ReplyText.Describe(ReplyText.TestExample(1, 5)).Contains("10.020 s"), "A5 time decode");
                 string a4 = ReplyText.Describe(ReplyText.TestExample(1, 4)); Assert(a4.Contains("25") && a4.Contains("4660"), "A4 gain scaling guessed");
                 Equal(ReplyText.Describe(new CanFrame(1, new byte[] { 0xA2, 0 }, true, false)), "");
                 Equal(ReplyText.Describe(new CanFrame(1, new byte[] { 0xA4, 25 }, true, false)), "");
@@ -574,186 +841,168 @@ public static class HostTests
     { bool refused = false; try { action(); } catch (InvalidOperationException) { refused = true; } Assert(refused, "Invalid operation accepted"); }
     static void ProfileTests()
     {
-        Test("100P independent firmware limits, ratio and original-style FD defaults", delegate {
-            Equal(MotorProfile.P100.Ratio, 24); Assert(MotorProfile.P100 != MotorProfile.P125, "100P aliases 125P");
-            Assert(Array.IndexOf(MotorProfile.All, MotorProfile.P100) >= 0, "100P not selectable");
-            Equal(string.Join(",", MotorProfile.P100.DefaultSettings.ConfigurationCommands), "C,S8,Y5,O");
-            Assert(!MotorProfile.P100.DefaultSettings.Brs && MotorProfile.P100.Fd, "100P default flags");
-            Command(MotorProfile.P100, MotionMode.Speed, 150, 1, 86);
-            Command(MotorProfile.P100, MotionMode.Current, -86);
-            Command(MotorProfile.P100, MotionMode.Position, 360, 150, 86);
-            Reject(delegate { Command(MotorProfile.P100, MotionMode.Speed, 150.1f); });
-            Reject(delegate { Command(MotorProfile.P100, MotionMode.Current, 86.1f); });
-            Reject(delegate { Command(MotorProfile.P100, MotionMode.Position, 361); });
-            Reject(delegate { Command(MotorProfile.P100, MotionMode.Position, 0, 150.1f); });
-            Reject(delegate { Command(MotorProfile.P100, MotionMode.Speed, 1, 1, 86.1f); });
-            Reject(delegate { Command(MotorProfile.P125, MotionMode.Speed, 150); });
-            Command(MotorProfile.P125, MotionMode.Current, 150);
+        Test("protocol choices and CiH408 default adapter settings", delegate {
+            MotorProfile[] choices = MotorProfile.All;
+            Equal(choices.Length, 2);
+            Equal(choices[0], MotorProfile.CiH408); Equal(choices[1], MotorProfile.Can20B);
+            Equal(string.Join(",", MotorProfile.CiH408.DefaultSettings.ConfigurationCommands), "C,S8,Y5,O");
+            Assert(!MotorProfile.CiH408.DefaultSettings.Brs && MotorProfile.CiH408.Fd, "CiH408 default flags");
         });
-        Test("100P golden FD payloads retain output units, sequence and physical padding", delegate {
-            Equal(Command(MotorProfile.P100, MotionMode.Speed, 150, 1, 86).Frame(7).ToSlcan(), "d0019134316000042AC0000070000");
-            Equal(Command(MotorProfile.P100, MotionMode.Position, -90, 150, 86).Frame(9).ToSlcan(), "d001A12C2B400004316000042AC0000090000");
-            Equal(Command(MotorProfile.P100, MotionMode.Current, -86).Frame(4).ToSlcan(), "d001614C2AC000004");
-            string preview = SendPreview.Describe(Command(MotorProfile.P100, MotionMode.Position, -90, 150, 86).Frame(9));
-            Assert(preview.Contains("Byte6-9") && preview.Contains("Byte10-13") && preview.Contains("有效 14"), "100P preview lost byte mapping");
+        Test("CiH408 golden FD payloads retain output units, sequence and physical padding", delegate {
+            Equal(Command(MotorProfile.CiH408, MotionMode.Speed, 150, 1, 86).Frame(7).ToSlcan(), "d0019134316000042AC0000070000");
+            Equal(Command(MotorProfile.CiH408, MotionMode.Position, -90, 150, 86).Frame(9).ToSlcan(), "d001A12C2B400004316000042AC0000090000");
+            Equal(Command(MotorProfile.CiH408, MotionMode.Current, -86).Frame(4).ToSlcan(), "d001614C2AC000004");
+            string preview = SendPreview.Describe(Command(MotorProfile.CiH408, MotionMode.Position, -90, 150, 86).Frame(9));
+            Assert(preview.Contains("Byte6-9") && preview.Contains("Byte10-13") && preview.Contains("有效 14"), "CiH408 preview lost byte mapping");
         });
-        Test("100P feedback uses its own profile with unchanged mode, units and constant voltage field", delegate {
-            Feedback f = Feedback.Decode(ReplyText.TestExample(1, 0), MotorProfile.P100);
-            Equal(f.Profile, MotorProfile.P100); Equal(f.Mode, 4); Equal(f.Position, -20f); Equal(f.Speed, 1f);
+        Test("CiH408 feedback uses its own profile with unchanged mode, units and constant voltage field", delegate {
+            Feedback f = Feedback.Decode(ReplyText.TestExample(1, 0), MotorProfile.CiH408);
+            Equal(f.Profile, MotorProfile.CiH408); Equal(f.Mode, 4); Equal(f.Position, -20f); Equal(f.Speed, 1f);
             Equal(f.Iq, .5f); Equal(f.ProtocolVoltage, 48f);
-            var history = new FeedbackHistory(); Assert(history.Add(1, f), "100P telemetry not accepted for curves");
+            var history = new FeedbackHistory(); Assert(history.Add(1, f), "CiH408 telemetry not accepted for curves");
             Equal(history.At(0).Speed, 1f);
         });
-        Test("100P applies full position snapshot without reenable, deadline extension or cross-profile updates", delegate {
-            using (var h = new Harness(MotorProfile.P100.DefaultSettings))
+        Test("CiH408 applies full position snapshot without reenable, deadline extension or cross-profile updates", delegate {
+            using (var h = new Harness(MotorProfile.CiH408.DefaultSettings))
             {
-                Refuse(delegate { h.Session.Start(Speed(1, 0), h.Now); });
-                h.Session.Start(Command(MotorProfile.P100, MotionMode.Position, 10, 2, .5f, .2), h.Now); h.Advance(80);
+                Refuse(delegate { h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Speed, 1), h.Now); });
+                h.Session.Start(Command(MotorProfile.CiH408, MotionMode.Position, 10, 2, .5f, .2), h.Now); h.Advance(80);
                 Equal(h.Session.State, SessionState.Running);
-                Refuse(delegate { h.Session.Apply(Command(MotorProfile.P125, MotionMode.Position, 10)); });
-                h.Session.Apply(Command(MotorProfile.P100, MotionMode.Position, -60, 4, 85.5f, 30)); h.Advance(25);
-                Equal(h.Session.LastMotionSent.Profile, MotorProfile.P100); Equal(h.Session.LastMotionSent.Target, -60f);
+                Refuse(delegate { h.Session.Apply(Command(MotorProfile.Can20B, MotionMode.Position, 10)); });
+                h.Session.Apply(Command(MotorProfile.CiH408, MotionMode.Position, -60, 4, 85.5f, 30)); h.Advance(25);
+                Equal(h.Session.LastMotionSent.Profile, MotorProfile.CiH408); Equal(h.Session.LastMotionSent.Target, -60f);
                 Equal(h.Session.LastMotionSent.SpeedLimit, 4f); Equal(h.Session.LastMotionSent.CurrentLimit, 85.5f);
                 h.Advance(500); Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 1);
             }
         });
-        Test("100P MCUID uses 13 meaningful bytes in a physical 16-byte frame and retains FD setting transactions", delegate {
-            var command = new SettingCommand(SettingKind.QueryMcuId, 1, 2, MotorProfile.P100);
+        Test("CiH408 MCUID uses 13 meaningful bytes in a physical 16-byte frame and retains FD setting transactions", delegate {
+            var command = new SettingCommand(SettingKind.QueryMcuId, 1, 2, MotorProfile.CiH408);
             Equal(command.Frame().ToSlcan(), "d001105");
             byte[] d = new byte[16]; d[0] = 0x85; for (int i = 1; i <= 12; i++) d[i] = (byte)i;
             d[13] = 0xE1; d[14] = 0xE2; d[15] = 0xE3;
             var reply = new CanFrame(1, d, true, false);
             Assert(command.Matches(reply), "physical UID reply rejected");
             Assert(ReplyText.Describe(reply).Contains("0x0C") && !ReplyText.Describe(reply).Contains("0xE1"), "UID includes stale padding");
-            using (var h = new Harness(MotorProfile.P100.DefaultSettings))
+            using (var h = new Harness(MotorProfile.CiH408.DefaultSettings))
             {
                 SettingResult result = null; h.Session.SettingReceived += delegate(SettingResult r) { result = r; };
                 h.Session.ExecuteSetting(command, h.Now); h.Advance(10);
-                Assert(result != null && result.Success && result.Text.Contains("0x0C"), "100P UID transaction failed");
+                Assert(result != null && result.Success && result.Text.Contains("0x0C"), "CiH408 UID transaction failed");
                 Equal(h.Enables, 0);
             }
         });
-        Test("60P preserves FD field layout, separate limits and BRS defaults", delegate {
-            Equal(Command(MotorProfile.P60, MotionMode.Position, 10).Frame(1).ToSlcan(), "d001A12412000003F8000003F000000010000");
-            Equal(Command(MotorProfile.P60, MotionMode.Speed, 1).Frame(1).ToSlcan(), "d0019133F8000003F000000010000");
-            Equal(Command(MotorProfile.P60, MotionMode.Current, .5f).Frame(1).ToSlcan(), "d0016143F00000001");
-            Assert(!MotorProfile.P60.DefaultSettings.FormatFrame(Command(MotorProfile.P60, MotionMode.Current, 25.4f).Frame(0)).Brs, "60P BRS must default off");
-            Command(MotorProfile.P60, MotionMode.Speed, 125); Reject(delegate { Command(MotorProfile.P60, MotionMode.Speed, 125.1f); });
-            Reject(delegate { Command(MotorProfile.P60, MotionMode.Current, 25.5f); });
-            Reject(delegate { Command(MotorProfile.P60, MotionMode.Position, 10, 126); });
-            Reject(delegate { Command(MotorProfile.P60, MotionMode.Speed, 1, 1, 26); });
-            Reject(delegate { Command(MotorProfile.P125, MotionMode.Speed, 125); });
+        Test("E V1.2 six independent firmware golden vectors: PP/PV/PC signed targets", delegate {
+            Equal(Protocol.Hex(Command(MotorProfile.Can20B, MotionMode.Position, 12.5f).Frame(99).Data, false), "2829000000028015");
+            Equal(Protocol.Hex(Command(MotorProfile.Can20B, MotionMode.Position, -12.5f).Frame(0).Data, false), "3829000000028015");
+            Equal(Command(MotorProfile.Can20B, MotionMode.Speed, 2).Frame(0).ToSlcan(), "t001841400000000005FF");
+            Equal(Command(MotorProfile.Can20B, MotionMode.Speed, -2).Frame(0).ToSlcan(), "t001841C00000000005FF");
+            Equal(Command(MotorProfile.Can20B, MotionMode.Current, .5f).Frame(0).ToSlcan(), "t00186100320000000000");
+            Equal(Command(MotorProfile.Can20B, MotionMode.Current, -.5f).Frame(0).ToSlcan(), "t001861FFCE0000000000");
         });
-        Test("40H six independent firmware golden vectors: PP/PV/PC signed targets", delegate {
-            Equal(Protocol.Hex(Command(MotorProfile.H40, MotionMode.Position, 12.5f).Frame(99).Data, false), "2829000000028015");
-            Equal(Protocol.Hex(Command(MotorProfile.H40, MotionMode.Position, -12.5f).Frame(0).Data, false), "3829000000028015");
-            Equal(Command(MotorProfile.H40, MotionMode.Speed, 2).Frame(0).ToSlcan(), "t00184140000000000532");
-            Equal(Command(MotorProfile.H40, MotionMode.Speed, -2).Frame(0).ToSlcan(), "t001841C0000000000532");
-            Equal(Command(MotorProfile.H40, MotionMode.Current, .5f).Frame(0).ToSlcan(), "t00186100320000000000");
-            Equal(Command(MotorProfile.H40, MotionMode.Current, -.5f).Frame(0).ToSlcan(), "t001861FFCE0000000000");
-        });
-        Test("40H PP fields independently recovered at boundaries and random float bit patterns", delegate {
+        Test("E V1.2 PP fields independently recovered at boundaries and random float bit patterns", delegate {
             var random = new Random(17);
             for (int i = 0; i < 128; i++)
             {
                 float angle = i == 0 ? -359 : i == 1 ? 359 : (float)(random.NextDouble() * 718 - 359);
                 float speed = random.Next(1, 612) / 10f, current = random.Next(1, 29) / 10f;
-                byte[] d = Command(MotorProfile.H40, MotionMode.Position, angle, speed, current).Frame(0).Data;
+                byte[] d = Command(MotorProfile.Can20B, MotionMode.Position, angle, speed, current).Frame(0).Data;
                 uint bits = ((uint)(d[0] & 31) << 27) | ((uint)d[1] << 19) | ((uint)d[2] << 11) | ((uint)d[3] << 3) | ((uint)d[4] >> 5);
                 Equal(BitConverter.ToSingle(BitConverter.GetBytes(bits), 0), angle);
                 Equal((((d[4] & 31) << 10) | (d[5] << 2) | (d[6] >> 6)), (int)Math.Round(speed * 10));
                 Equal((((d[6] & 63) << 6) | (d[7] >> 2)), (int)Math.Round(current * 10)); Equal(d[7] & 3, 1);
             }
         });
-        Test("40H rejects firmware-limit overflow, fractional raw units and nonfinite inputs", delegate {
-            Command(MotorProfile.H40, MotionMode.Current, -2.88f); Command(MotorProfile.H40, MotionMode.Speed, 61.1f, 1, 2.8f);
-            Reject(delegate { Command(MotorProfile.H40, MotionMode.Current, 2.89f); });
-            Reject(delegate { Command(MotorProfile.H40, MotionMode.Current, .015f); });
-            Reject(delegate { Command(MotorProfile.H40, MotionMode.Speed, 61.2f); });
-            Reject(delegate { Command(MotorProfile.H40, MotionMode.Position, 360); });
-            Reject(delegate { Command(MotorProfile.H40, MotionMode.Position, 0, .15f); });
-            Reject(delegate { Command(MotorProfile.H40, MotionMode.Speed, 0, 1, 2.9f); });
-            Reject(delegate { Command(MotorProfile.H40, MotionMode.Speed, 0, 1, .15f); });
-            Reject(delegate { Command(MotorProfile.H40, MotionMode.Speed, float.NaN); });
+        Test("E V1.2 rejects firmware-limit overflow, fractional raw units and nonfinite inputs", delegate {
+            Command(MotorProfile.Can20B, MotionMode.Current, -200f); Command(MotorProfile.Can20B, MotionMode.Speed, 200.5f, 1, 200f);
+            Reject(delegate { Command(MotorProfile.Can20B, MotionMode.Current, 200.01f); });
+            Reject(delegate { Command(MotorProfile.Can20B, MotionMode.Current, .015f); });
+            Reject(delegate { Command(MotorProfile.Can20B, MotionMode.Speed, 200.6f); });
+            Reject(delegate { Command(MotorProfile.Can20B, MotionMode.Position, 360); });
+            Reject(delegate { Command(MotorProfile.Can20B, MotionMode.Position, 0, .15f); });
+            Reject(delegate { Command(MotorProfile.Can20B, MotionMode.Speed, 0, 1, 200.1f); });
+            Reject(delegate { Command(MotorProfile.Can20B, MotionMode.Speed, 0, 1, .15f); });
+            Reject(delegate { Command(MotorProfile.Can20B, MotionMode.Speed, float.NaN); });
         });
-        Test("40H adapter configuration omits FD data-rate command; frame mismatch refused", delegate {
-            Equal(string.Join(",", MotorProfile.H40.DefaultSettings.ConfigurationCommands), "C,S8,O");
-            Reject(delegate { new CanConnectionSettings(1000000, 5000000, 1000000, true, MotorProfile.H40); });
-            Reject(delegate { MotorProfile.H40.DefaultSettings.FormatFrame(Protocol.Enable(1, true)); });
-            Reject(delegate { CanConnectionSettings.Default.FormatFrame(Command(MotorProfile.H40, MotionMode.Current, 0).Frame(0)); });
+        Test("E V1.2 adapter configuration omits FD data-rate command; frame mismatch refused", delegate {
+            Equal(string.Join(",", MotorProfile.Can20B.DefaultSettings.ConfigurationCommands), "C,S8,O");
+            Reject(delegate { new CanConnectionSettings(1000000, 5000000, 1000000, true, MotorProfile.Can20B); });
+            Reject(delegate { MotorProfile.Can20B.DefaultSettings.FormatFrame(Protocol.Enable(1, true)); });
+            Reject(delegate { CanConnectionSettings.Default.FormatFrame(Command(MotorProfile.Can20B, MotionMode.Current, 0).Frame(0)); });
         });
-        Test("40H harmonic feedback endpoints, biased unsigned current and unknown mode", delegate {
-            Feedback f = Feedback.Decode(Classic(0x20, 0, 0, 0, 0, 0, 0, 0), MotorProfile.H40);
+        Test("E V1.2 harmonic feedback endpoints, biased unsigned current and unknown mode", delegate {
+            Feedback f = Feedback.Decode(Classic(0x20, 0, 0, 0, 0, 0, 0, 0), MotorProfile.Can20B);
             Assert(Math.Abs(f.Position + 6.28 * 180 / Math.PI) < .001 && Math.Abs(f.Speed + 21 * 60 / (2 * Math.PI)) < .001, "rad conversion");
             Equal(f.Iq, -200f); Equal(f.Mode, -1); Assert(!f.HasTemperature && float.IsNaN(f.ProtocolVoltage), "fabricated telemetry");
-            f = Feedback.Decode(Classic(0x26, 255, 255, 255, 255, 255, 255, 255), MotorProfile.H40);
+            f = Feedback.Decode(Classic(0x26, 255, 255, 255, 255, 255, 255, 255), MotorProfile.Can20B);
             Equal(f.Iq, 200f); Equal(f.Errors, 6); Assert(f.ErrorText.Contains("过压"), "error treated as bit mask");
-            f = Feedback.Decode(Classic(0x20, 0x80, 0, 0, 0x80, 0, 0x80, 0), MotorProfile.H40);
+            f = Feedback.Decode(Classic(0x20, 0x80, 0, 0, 0x80, 0, 0x80, 0), MotorProfile.Can20B);
             Assert(Math.Abs(f.Position) < .001 && Math.Abs(f.Speed) < .004 && f.Iq > 0 && f.Iq < .004, "quantized zero");
             var history = new FeedbackHistory(); Assert(history.Add(1, f), "unknown-mode classic telemetry rejected from history");
             Equal(history.At(0).Mode, -1);
         });
-        Test("40H brief, temperature, wrong-format and settings frames cannot decode as motion", delegate {
+        Test("E V1.2 brief, temperature, wrong-format and settings frames cannot decode as motion", delegate {
             foreach (byte type in new byte[] { 0x40, 0x80, 0xA0, 0xE0 })
-                Assert(Feedback.Decode(Classic(type, 10, 255, 255, 255, 255, 255, 255), MotorProfile.H40) == null, "stale tail became measurements");
-            Assert(Feedback.Decode(new CanFrame(1, new byte[8], true, false), MotorProfile.H40) == null, "FD accepted");
-            Assert(Feedback.Decode(Classic(0x20, 0, 0, 0, 0, 0, 0, 0), MotorProfile.P125) == null, "classic accepted by FD");
+                Assert(Feedback.Decode(Classic(type, 10, 255, 255, 255, 255, 255, 255), MotorProfile.Can20B) == null, "stale tail became measurements");
+            Assert(Feedback.Decode(new CanFrame(1, new byte[8], true, false), MotorProfile.Can20B) == null, "FD accepted");
+            Assert(Feedback.Decode(Classic(0x20, 0, 0, 0, 0, 0, 0, 0), MotorProfile.CiH408) == null, "classic accepted by FD");
             TemperatureReading t = ClassicProtocol.DecodeTemperature(Classic(0xA0, 10, 0, 101, 0, 104, 0xFF, 0xFF));
             Equal(t.Motor, 25.5f); Equal(t.Mos, 27f);
         });
-        Test("60P simulator startup and whole-snapshot apply retain FD enable and deadline protections", delegate {
-            using (var h = new Harness(MotorProfile.P60.DefaultSettings))
+        Test("CiH408 accepts BRS feedback while transmit BRS is off", delegate {
+            using (var h = new Harness())
             {
-                bool brsReply = false;
-                h.Session.FrameTraced += delegate(bool isTx, CanFrame frame) { if (!isTx && frame.Data.Length == 16 && frame.Brs) brsReply = true; };
-                h.Session.Start(Command(MotorProfile.P60, MotionMode.Position, 10, 1, .5f, .25), h.Now); h.Advance(80);
-                Equal(h.Session.State, SessionState.Running); h.Session.Apply(Command(MotorProfile.P60, MotionMode.Position, -10, 2, .6f, 30)); h.Advance(25);
-                Equal(h.Session.LastMotionSent.Target, -10f); Equal(h.Session.LastMotionSent.SpeedLimit, 2f); h.Advance(500); Equal(h.Session.State, SessionState.Idle);
-                Equal(h.Device.TestTrace.FindAll(delegate(string s) { return s == "d00121001"; }).Count, 1);
+                h.Session.Start(Command(MotorProfile.CiH408, MotionMode.Speed, 1), h.Now); h.Advance(80);
+                Equal(h.Session.State, SessionState.Running);
+                h.Device.DropStatus = true;
+                var status = ReplyText.TestExample(1, 0);
+                h.Device.Inject(new CanFrame(status.Id, status.Data, true, true)); h.Advance(5);
+                Equal(h.Session.LastFeedback.Position, -20f);
                 foreach (string line in h.Device.TestTrace)
-                { CanFrame frame; if (Protocol.TryParse(line, out frame)) Assert(frame.Fd && !frame.Brs, "60P actual TX used BRS"); }
-                Assert(brsReply, "60P BRS device reply not accepted with BRS-off host TX");
+                {
+                    CanFrame frame;
+                    if (Protocol.TryParse(line, out frame)) Assert(frame.Fd && !frame.Brs, "TX used BRS");
+                }
             }
         });
-        Test("40H connect and quiet startup do not send fake enable, stop or preloaded motion", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 connect and quiet startup do not send fake enable, stop or preloaded motion", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
-                Equal(h.Device.TestTrace.Count, 3); h.Session.Start(Command(MotorProfile.H40, MotionMode.Position, 12.5f), h.Now);
+                Equal(h.Device.TestTrace.Count, 3); h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Position, 12.5f), h.Now);
                 h.Advance(149); Equal(h.Device.TestTrace.Count, 3); h.Advance(12); Equal(h.Session.State, SessionState.Running);
                 Assert(h.Session.LastFeedback != null && h.Session.LastFeedback.Mode == -1, "valid telemetry missing");
                 foreach (string line in h.Device.TestTrace) Assert(line.Length <= 2 || line.StartsWith("t0018"), "fake FD/enable/stop sent");
-                Refuse(delegate { h.Session.Start(Command(MotorProfile.H40, MotionMode.Speed, 1), h.Now); });
+                Refuse(delegate { h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Speed, 1), h.Now); });
             }
         });
-        Test("40H speed ramp bounds every transmitted change, including reverse and apply", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 speed ramp bounds every transmitted change, including reverse and apply", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
                 float previous = 0; double at = 0;
                 h.Session.MotionSent += delegate(MotionCommand cmd) {
                     if (at != 0) Assert(Math.Abs(cmd.Target - previous) <= (h.Now - at) * .01001 + .00001, "slew exceeded");
                     previous = cmd.Target; at = h.Now;
                 };
-                h.Session.Start(Command(MotorProfile.H40, MotionMode.Speed, 20), h.Now); h.Advance(500);
+                h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Speed, 20), h.Now); h.Advance(500);
                 Assert(h.Session.LastMotionSent.Target > 0 && h.Session.LastMotionSent.Target < 4, "first target jumped");
-                h.Session.Apply(Command(MotorProfile.H40, MotionMode.Speed, -20)); h.Advance(500);
+                h.Session.Apply(Command(MotorProfile.Can20B, MotionMode.Speed, -20)); h.Advance(500);
                 Assert(h.Session.LastMotionSent.Target < 0, "reverse ramp absent");
             }
         });
-        Test("40H stop cancels all node traffic and never claims acknowledged disable", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 stop cancels all node traffic and never claims acknowledged disable", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
                 string last = ""; h.Session.StateChanged += delegate(SessionState state, string text) { last = text; };
-                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(180);
+                h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Current, .5f), h.Now); h.Advance(180);
                 int count = h.Device.TestTrace.Count; h.Session.Stop(1, "test", h.Now, false); h.Advance(600);
                 Equal(h.Device.TestTrace.Count, count); Equal(h.Session.State, SessionState.Idle); Assert(last.Contains("状态未知"), "false disable claim");
-                Refuse(delegate { h.Session.Apply(Command(MotorProfile.H40, MotionMode.Current, 0)); });
+                Refuse(delegate { h.Session.Apply(Command(MotorProfile.Can20B, MotionMode.Current, 0)); });
                 h.Advance(500); Equal(h.Device.TestTrace.Count, count);
             }
         });
-        Test("40H feedback loss cannot be kept alive by temperature, brief replies or wrong node", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 feedback loss cannot be kept alive by temperature, brief replies or wrong node", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
-                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(180);
+                h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Current, .5f), h.Now); h.Advance(180);
                 h.Device.DropStatus = true; h.Advance(2); double fresh = h.Session.LastFeedbackAt;
                 for (int i = 0; i < 8; i++)
                 {
@@ -763,106 +1012,110 @@ public static class HostTests
                 Equal(h.Session.LastFeedbackAt, fresh); Assert(h.Session.State != SessionState.Running, "non-motion frames kept run alive");
             }
         });
-        Test("40H faults and late scheduling stop without any disable writes or automatic restart", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 faults and late scheduling stop without any disable writes or automatic restart", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
-                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(180);
+                h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Current, .5f), h.Now); h.Advance(180);
                 int n = h.Device.TestTrace.Count; h.Device.Inject(Classic(0x22, 0x80, 0, 0, 0x80, 0, 0x80, 0)); h.Advance(200);
                 Equal(h.Session.State, SessionState.Idle); Equal(h.Device.TestTrace.Count, n);
-                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(180);
+                h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Current, .5f), h.Now); h.Advance(180);
                 n = h.Device.TestTrace.Count; h.Now += 76; h.Session.Tick(h.Now); h.Advance(500); Equal(h.Device.TestTrace.Count, n);
             }
         });
-        Test("40H duration is not extended by apply and profile switching is refused", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 duration is not extended by apply and profile switching is refused", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
                 Refuse(delegate { h.Session.Start(Speed(1, 0), h.Now); });
-                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f, 1, .5f, .1), h.Now); h.Advance(180);
-                h.Session.Apply(Command(MotorProfile.H40, MotionMode.Current, -.5f, 1, .5f, 30)); h.Advance(300);
+                h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Current, .5f, 1, .5f, .1), h.Now); h.Advance(180);
+                h.Session.Apply(Command(MotorProfile.Can20B, MotionMode.Current, -.5f, 1, .5f, 30)); h.Advance(300);
                 Equal(h.Session.State, SessionState.Idle);
             }
         });
-        Test("40H local TX echo is logged but never becomes telemetry or fault feedback", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 local TX echo is logged but never becomes telemetry or fault feedback", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
-                h.Session.Start(Command(MotorProfile.H40, MotionMode.Position, 12.5f), h.Now); h.Advance(180);
+                h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Position, 12.5f), h.Now); h.Advance(180);
                 h.Device.DropStatus = true; h.Advance(2); double fresh = h.Session.LastFeedbackAt;
                 h.Device.Inject(h.Session.LastMotionSent.Frame(0)); h.Advance(2);
                 Equal(h.Session.LastFeedbackAt, fresh); Equal(h.Session.State, SessionState.Running);
             }
         });
-        Test("40H settings use 0x7FF; matching ignores undefined tails but rejects other nodes", delegate {
-            var query = new SettingCommand(SettingKind.QueryId, 1, 2, MotorProfile.H40);
+        Test("E V1.2 settings use 0x7FF; matching ignores undefined tails but rejects other nodes", delegate {
+            var query = new SettingCommand(SettingKind.QueryId, 1, 2, MotorProfile.Can20B);
             Equal(query.Frame().ToSlcan(), "t7FF8FFFF008200000000");
-            var change = new SettingCommand(SettingKind.ChangeId, 1, 2, MotorProfile.H40);
+            var change = new SettingCommand(SettingKind.ChangeId, 1, 2, MotorProfile.Can20B);
             Equal(change.Frame().ToSlcan(), "t7FF80001000400020000");
-            Equal(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.H40).Frame().ToSlcan(), "t7FF80001000300000000");
+            Equal(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.Can20B).Frame().ToSlcan(), "t7FF80001000300000000");
             Assert(change.Matches(new CanFrame(0x7FF, new byte[] { 0, 2, 1, 4, 0xFF, 0xCC, 0x80, 1 }, false, false)), "tail incorrectly required zero");
             Assert(!change.Matches(new CanFrame(0x7FF, new byte[] { 0, 1, 1, 4, 0, 0, 0, 0 }, false, false)), "wrong node accepted");
-            Assert(!new SettingCommand(SettingKind.QueryMcuId, 1, 2, MotorProfile.H40).Supported, "unsupported MCU query exposed");
+            Assert(!new SettingCommand(SettingKind.QueryMcuId, 1, 2, MotorProfile.Can20B).Supported, "unsupported MCU query exposed");
         });
-        Test("40H Flash operations require manual stop confirmation and never retry when reply lost", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 Flash operations require manual stop confirmation and never retry when reply lost", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
-                Refuse(delegate { h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.H40), h.Now); });
+                Refuse(delegate { h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.Can20B), h.Now); });
                 Equal(h.Device.TestTrace.Count, 3); h.Device.DropSettingAck = true;
-                h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.H40, true), h.Now); h.Advance(1400);
+                h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.Can20B, true), h.Now); h.Advance(1400);
                 Equal(h.Session.State, SessionState.Idle); Equal(h.Device.TestTrace.FindAll(delegate(string s) { return s == "t7FF80001000300000000"; }).Count, 1);
             }
         });
-        Test("40H ID change updates target only after single read query confirms candidate", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 ID change updates target only after single read query confirms candidate", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
                 SettingResult result = null; h.Session.SettingReceived += delegate(SettingResult r) { result = r; };
-                h.Session.ExecuteSetting(new SettingCommand(SettingKind.ChangeId, 1, 2, MotorProfile.H40, true), h.Now); h.Advance(300);
+                h.Session.ExecuteSetting(new SettingCommand(SettingKind.ChangeId, 1, 2, MotorProfile.Can20B, true), h.Now); h.Advance(300);
                 Assert(result != null && result.Success && result.NewId == 2, "ID not confirmed");
                 Equal(h.Device.TestTrace.FindAll(delegate(string s) { return s == "t7FF80001000400020000"; }).Count, 1);
                 Equal(h.Device.TestTrace.FindAll(delegate(string s) { return s == "t7FF8FFFF008200000000"; }).Count, 1);
             }
         });
-        Test("40H previews describe bit-packed PP, nonzero timeout and corrected PC opcode", delegate {
-            Assert(SendPreview.Describe(Command(MotorProfile.H40, MotionMode.Position, 12.5f).Frame(0)).Contains("Byte1[4:0]～Byte5[7:5]"), "bit layout missing");
-            Assert(SendPreview.Describe(Command(MotorProfile.H40, MotionMode.Speed, 2).Frame(0)).Contains("Byte8 超时 0x32"), "timeout missing");
-            Assert(SendPreview.Describe(Command(MotorProfile.H40, MotionMode.Current, .5f).Frame(0)).Contains("0x61"), "PDF typo retained");
+        Test("E V1.2 previews describe bit-packed PP, nonzero timeout and corrected PC opcode", delegate {
+            Assert(SendPreview.Describe(Command(MotorProfile.Can20B, MotionMode.Position, 12.5f).Frame(0)).Contains("Byte0[4:0]～Byte4[7:5]"), "bit layout missing");
+            Assert(SendPreview.Describe(Command(MotorProfile.Can20B, MotionMode.Speed, 2).Frame(0)).Contains("Byte7 固定 0xFF"), "fixed E V1.2 footer missing");
+            Assert(SendPreview.Describe(Command(MotorProfile.Can20B, MotionMode.Current, .5f).Frame(0)).Contains("0x61"), "PDF typo retained");
         });
-        Test("40H stop and disconnect during quiet startup prevent every control frame", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 stop and disconnect during quiet startup prevent every control frame", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
-                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(100);
+                h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Current, .5f), h.Now); h.Advance(100);
                 h.Session.Stop(1, "cancel", h.Now, false); h.Advance(500); Equal(h.Device.TestTrace.Count, 3);
-                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(100);
+                h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Current, .5f), h.Now); h.Advance(100);
                 h.Session.Stop(1, "disconnect", h.Now, true); h.Advance(500); Equal(h.Session.State, SessionState.Disconnected);
                 Equal(string.Join(",", h.Device.TestTrace), "C,S8,O,C");
             }
         });
-        Test("40H serial failure cannot send fake disable or automatically resume", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 serial failure cannot send fake disable or automatically resume", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
-                h.Session.Start(Command(MotorProfile.H40, MotionMode.Current, .5f), h.Now); h.Advance(180);
+                h.Session.Start(Command(MotorProfile.Can20B, MotionMode.Current, .5f), h.Now); h.Advance(180);
                 int n = h.Device.TestTrace.Count; h.Device.FailWrites = true; h.Advance(500);
                 Equal(h.Session.State, SessionState.Disconnected); Equal(h.Device.TestTrace.Count, n);
                 h.Device.FailWrites = false; h.Advance(1000); Equal(h.Device.TestTrace.Count, n);
             }
         });
-        Test("40H stop cancels queued Flash write before quiet period completes", delegate {
-            using (var h = new Harness(MotorProfile.H40.DefaultSettings))
+        Test("E V1.2 stop cancels queued Flash write before quiet period completes", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
             {
-                h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.H40, true), h.Now); h.Advance(100);
+                h.Session.ExecuteSetting(new SettingCommand(SettingKind.SetZero, 1, 2, MotorProfile.Can20B, true), h.Now); h.Advance(100);
                 h.Session.Stop(1, "cancel setting", h.Now, false); h.Advance(500); Equal(h.Device.TestTrace.Count, 3);
                 Equal(h.Session.State, SessionState.Idle);
             }
         });
-        Test("60P MCUID remains raw and does not claim a valid unique identity", delegate {
-            using (var h = new Harness(MotorProfile.P60.DefaultSettings))
+        Test("All-zero MCUID remains raw and does not claim a valid unique identity", delegate {
+            using (var h = new Harness(MotorProfile.CiH408.DefaultSettings))
             {
                 SettingResult result = null; h.Session.SettingReceived += delegate(SettingResult r) { result = r; };
-                h.Session.ExecuteSetting(new SettingCommand(SettingKind.QueryMcuId, 1, 2, MotorProfile.P60), h.Now); h.Advance(10);
-                Assert(result != null && result.Text.Contains("不保证唯一身份") && result.Text.Contains("0x00"), "unimplemented UID mislabeled");
+                h.Device.DropSettingAck = true;
+                h.Session.ExecuteSetting(new SettingCommand(SettingKind.QueryMcuId, 1, 2, MotorProfile.CiH408), h.Now);
+                h.Advance(1);
+                byte[] uid = new byte[16]; uid[0] = 0x85;
+                h.Device.Inject(new CanFrame(1, uid, true, false)); h.Advance(10);
+                Assert(result != null && result.Text.Contains("MCUID 全零") && result.Text.Contains("0x00"), "unimplemented UID mislabeled");
             }
         });
-        Test("40H unknown-mode curve CSV preserves deg/rpm/A without inventing a firmware mode", delegate {
+        Test("E V1.2 unknown-mode curve CSV preserves deg/rpm/A without inventing a firmware mode", delegate {
             var h = new FeedbackHistory();
-            Feedback f = Feedback.Decode(Classic(0x20, 0x80, 0, 0, 0x80, 0, 0x80, 0), MotorProfile.H40);
+            Feedback f = Feedback.Decode(Classic(0x20, 0x80, 0, 0, 0x80, 0, 0x80, 0), MotorProfile.Can20B);
             Assert(h.Add(1, f), "classic history rejected");
             using (var text = new StringWriter(CultureInfo.InvariantCulture))
             { h.WriteCsv(text); Assert(text.ToString().Contains("firmware_mode,output_angle_deg,output_speed_rpm,iq_A") && text.ToString().Contains("0.000000,-1,"), "unknown mode not preserved"); }

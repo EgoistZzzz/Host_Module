@@ -29,14 +29,18 @@ namespace MotorHost
         }
         internal void CaptureSession(SessionSettings s)
         {
+            s.Set("form.dpi", DeviceDpi);
             s.Set("form.width", WindowState == FormWindowState.Normal ? Width : RestoreBounds.Width);
             s.Set("form.height", WindowState == FormWindowState.Normal ? Height : RestoreBounds.Height);
             s.Set("form.left", WindowState == FormWindowState.Normal ? Left : RestoreBounds.Left);
             s.Set("form.top", WindowState == FormWindowState.Normal ? Top : RestoreBounds.Top);
             s.Set("form.maximized", WindowState == FormWindowState.Maximized);
-            s.Set("form.panel", !workspace.Panel1Collapsed); s.Set("form.split", workspace.SplitterDistance);
+            s.Set("form.panel", !workspace.Panel1Collapsed); s.Set("form.split", DisplayLayout.Pixels(preferredSidebarWidth, DeviceDpi));
             s.Set("form.preview", previewExpanded); s.Set("form.logFollow", followLog.Checked);
-            SaveChoice(s, "can.motor", motorProfiles); SaveChoice(s, "can.connection", connectionType); s.Set("can.port", ports.Text);
+            SaveChoice(s, "can.protocol", canProtocols); SaveChoice(s, "can.classicFeedback", classicFeedback);
+            s.Set("can.softwareSpeed", softwareSpeed.Text); s.Set("can.softwareCurrent", softwareCurrent.Text);
+            s.Set("can.mixedKp", hybridKp.Text); s.Set("can.mixedKd", hybridKd.Text);
+            s.Set("can.mixedSpeed", hybridSpeed.Text); s.Set("can.mixedFeed", hybridFeed.Text); SaveChoice(s, "can.connection", connectionType); s.Set("can.port", ports.Text);
             s.Set("can.id", jointId.Text); s.Set("can.newId", newId.Text); SaveChoice(s, "can.mode", modes);
             s.Set("can.target", target.Text); s.Set("can.speed", speedLimit.Text); s.Set("can.current", currentLimit.Text); s.Set("can.duration", duration.Text);
             SaveChoice(s, "can.frequency", frequencies); SaveChoice(s, "can.setting", settings);
@@ -59,12 +63,19 @@ namespace MotorHost
         }
         internal void RestoreSession(SessionSettings s)
         {
-            Width = s.Int("form.width", Width, MinimumSize.Width, 10000); Height = s.Int("form.height", Height, MinimumSize.Height, 10000);
-            int left = s.Int("form.left", Left, -32000, 32000), top = s.Int("form.top", Top, -32000, 32000);
-            var titlePoint = new Point(left + Math.Min(Width / 2, 200), top + 20);
-            if (s.Has("form.left") && s.Has("form.top"))
-                foreach (var screen in Screen.AllScreens) if (screen.WorkingArea.Contains(titlePoint)) { StartPosition = FormStartPosition.Manual; Location = new Point(left, top); break; }
-            LoadChoice(s, "can.motor", motorProfiles); LoadChoice(s, "can.connection", connectionType);
+            RestoreWindowMonitor(s);
+            if (watchingDisplays) RestoreWindowPlacement(s);
+            else pendingWindowLayout = s;
+            int legacy = s.Int("can.motor", -1, -1, 3);
+            canProtocols.SelectedIndex = s.Int("can.protocol", legacy == 3 ? 1 : 0, 0, canProtocols.Items.Count - 1);
+            LoadChoice(s, "can.classicFeedback", classicFeedback);
+            string[] legacySpeeds = { "100", "150", "125", "61.1" };
+            string[] legacyCurrents = { "150", "86", "25.4", "2.88" };
+            softwareSpeed.Text = s.Text("can.softwareSpeed", legacy < 0 ? softwareSpeed.Text : legacySpeeds[legacy]);
+            softwareCurrent.Text = s.Text("can.softwareCurrent", legacy < 0 ? softwareCurrent.Text : legacyCurrents[legacy]);
+            hybridKp.Text = s.Text("can.mixedKp", hybridKp.Text); hybridKd.Text = s.Text("can.mixedKd", hybridKd.Text);
+            hybridSpeed.Text = s.Text("can.mixedSpeed", hybridSpeed.Text); hybridFeed.Text = s.Text("can.mixedFeed", hybridFeed.Text);
+            LoadChoice(s, "can.connection", connectionType);
             string port = s.Text("can.port", ports.Text);
             if (port.Length > 0 && port.Length <= 32 && !ports.Items.Contains(port)) ports.Items.Add(port);
             ports.Text = port;
@@ -73,9 +84,8 @@ namespace MotorHost
             speedLimit.Text = s.Text("can.speed", speedLimit.Text); currentLimit.Text = s.Text("can.current", currentLimit.Text);
             duration.Text = s.Text("can.duration", duration.Text); LoadChoice(s, "can.frequency", frequencies); LoadChoice(s, "can.setting", settings);
             LoadChoice(s, "can.nominal", canNominal); LoadChoice(s, "can.data", canData); LoadChoice(s, "can.serial", canSerial); LoadChoice(s, "can.brs", canBrs);
+            if (!SelectedProtocol.Fd) { canNominal.SelectedIndex = Array.IndexOf(CanConnectionSettings.NominalRates, 1000000); canBrs.SelectedIndex = 0; frequencies.SelectedIndex = 4; }
             SetPreviewExpanded(s.Bool("form.preview", previewExpanded));
-            int split = s.Int("form.split", workspace.SplitterDistance, workspace.Panel1MinSize, 10000);
-            if (split <= workspace.Width - workspace.Panel2MinSize - workspace.SplitterWidth) { workspace.SplitterDistance = split; leftWidthInitialized = true; }
             SetControlPanelVisible(s.Bool("form.panel", true)); followLog.Checked = s.Bool("form.logFollow", followLog.Checked);
             tabs.SelectedIndex = s.Int("form.leftTab", tabs.SelectedIndex, 0, tabs.TabCount - 1);
             monitorTabs.SelectedIndex = s.Int("form.monitorTab", monitorTabs.SelectedIndex, 0, monitorTabs.TabCount - 1);
@@ -89,7 +99,6 @@ namespace MotorHost
             }
             curves.SetExpanded(s.Bool("canPlot.expanded", false)); if (s.Bool("canPlot.paused", false)) curves.SetPaused(true);
             usart.LoadSettings(s); UpdatePreview(); UpdateControls();
-            if (s.Bool("form.maximized", false)) WindowState = FormWindowState.Maximized;
         }
     }
 }

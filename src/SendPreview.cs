@@ -29,6 +29,21 @@ namespace MotorHost
             if (data.Length == 0) return fields.ToArray();
             if (frame.Id == 0 && data.Length == 8 && Array.TrueForAll(data, delegate(byte b) { return b == 0; }))
                 fields.Add(new PreviewField(1, 8, "查询 ID：全零数据"));
+            else if (frame.Fd && frame.Id > SettingCommand.VersionIdBase && frame.Id <= SettingCommand.VersionIdBase + 255 &&
+                data.Length == 1 && data[0] == 0x01)
+                fields.Add(new PreviewField(1, 1, "指令：查询版本号"));
+            else if (data[0] == 0x11 && data.Length == 16)
+            {
+                fields.Add(new PreviewField(1, 1, "力位混合"));
+                fields.Add(new PreviewField(2, 2, "KP ×10"));
+                fields.Add(new PreviewField(4, 2, "KD ×10"));
+                fields.Add(new PreviewField(6, 4, "角度 " + Number(Protocol.ReadFloat(data, 5)) + " °"));
+                fields.Add(new PreviewField(10, 4, "速度 " + Number(Protocol.ReadFloat(data, 9)) + " rpm"));
+                fields.Add(new PreviewField(14, 2, "有符号前馈"));
+                fields.Add(new PreviewField(16, 1, "序号（示例）"));
+            }
+            else if (data[0] == 0x17 && data.Length == 1)
+                fields.Add(new PreviewField(1, 1, "指令：查询当前状态"));
             else if ((data[0] == 0x12 && data.Length == 16) || (data[0] == 0x13 && data.Length == 12) || (data[0] == 0x14 && data.Length == 6))
             {
                 bool position = data[0] == 0x12, speed = data[0] == 0x13;
@@ -79,13 +94,19 @@ namespace MotorHost
             byte[] d = frame.Data;
             if (d.Length != 8) return text + "数据 " + Protocol.Hex(d, true);
             if (frame.Id == 0x7FF)
-                text += "Byte1-2 关节 ID / 广播\r\nByte3 收发标志；Byte4 功能\r\nByte5-6 新 ID（修改时）\r\nByte7-8 补零";
+                text += "Byte0-1 关节 ID / 广播\r\nByte2 收发标志；Byte3 功能\r\nByte4-5 新 ID（修改时）\r\nByte6-7 补零";
+            else if (frame.Id > SettingCommand.VersionIdBase && d[0] == 1)
+                text += "Byte0 查询版本号\r\nByte1–7 填充 FF";
+            else if (d[0] == 0xE0 && d[1] == 1)
+                text += "Byte0–1 E0 01 查询当前位置\r\nByte2–7 补零";
+            else if (d[0] >> 5 == 0)
+                text += "Byte0[7:5] 力位混合\r\n位 60–49 KP；48–40 KD\r\n位 39–24 位置；23–12 速度\r\n位 11–0 前馈扭矩";
             else if (d[0] >> 5 == 1)
-                text += "Byte1[7:5] PP 位置模式\r\nByte1[4:0]～Byte5[7:5] 角度(°)\r\nByte5[4:0]～Byte7[7:6] 限速×10\r\nByte7[5:0]～Byte8[7:2] Iq限幅×10\r\nByte8[1:0] 完整反馈=1";
+                text += "Byte0[7:5] PP 位置模式\r\nByte0[4:0]～Byte4[7:5] 角度(°)\r\nByte4[4:0]～Byte6[7:6] 限速×10\r\nByte6[5:0]～Byte7[7:2] Iq限幅×10\r\nByte7[1:0] 完整反馈=1";
             else if (d[0] == 0x41)
-                text += "Byte1 PV / 完整反馈 0x41\r\nByte2-5 速度(rpm) float32\r\nByte6-7 Iq限幅×10\r\nByte8 超时 0x32 ≈100 ms";
+                text += "Byte0 PV / 完整反馈 0x41\r\nByte1-4 速度(rpm) float32\r\nByte5-6 Iq限幅×10\r\nByte7 固定 0xFF";
             else if (d[0] == 0x61)
-                text += "Byte1 PC / 完整反馈 0x61\r\nByte2-3 Iq×100 有符号\r\nByte4-8 补零";
+                text += "Byte0 PC / 完整反馈 0x61\r\nByte1-2 Iq×100 有符号\r\nByte3-7 补零";
             else text += "数据 " + Protocol.Hex(d, true);
             return text;
         }

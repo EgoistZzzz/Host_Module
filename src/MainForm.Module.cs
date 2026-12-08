@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
@@ -13,14 +13,23 @@ namespace MotorHost
 
         void UpdateMonitorLayout(TableLayoutPanel right, bool expanded)
         {
-            bool showFeedback = !expanded;
-            workspace.SuspendLayout();
+            int dpi = DeviceDpi;
+            bool showFeedback = !expanded && workspace.Height >= DisplayLayout.Pixels(225, dpi);
+            bool details = workspace.Height >= DisplayLayout.Pixels(385, dpi);
+            float height = showFeedback ? DisplayLayout.Pixels(details ? 154 : 94, dpi) : 0;
+            if (right.RowStyles[0].Height == height) return;
             right.SuspendLayout();
+            feedbackTable.SuspendLayout();
             try {
                 right.GetControlFromPosition(0, 0).Visible = showFeedback;
-                float height = showFeedback ? 154 * DeviceDpi / 96f : 0;
-                if (right.RowStyles[0].Height != height) right.RowStyles[0].Height = height;
-            } finally { right.ResumeLayout(); workspace.ResumeLayout(); }
+                for (int row = 1; row < feedbackTable.RowCount; row++)
+                {
+                    feedbackTable.RowStyles[row].Height = details ? DisplayLayout.Pixels(22, dpi) : 0;
+                    for (int col = 0; col < feedbackTable.ColumnCount; col++)
+                        feedbackTable.GetControlFromPosition(col, row).Visible = details;
+                }
+                right.RowStyles[0].Height = height;
+            } finally { feedbackTable.ResumeLayout(); right.ResumeLayout(); }
         }
 
         async void CloseModule(object sender, FormClosingEventArgs e)
@@ -252,9 +261,9 @@ namespace MotorHost
             // CAN clear and profile changes cannot clear or remap USART data.
             ConnectClick(); await WaitFor(delegate { return state == SessionState.Disconnected; }, "CAN 断开失败");
             count = usart.Receiver.Stats().Samples;
-            SelectForSmoke(motorProfiles, 2); curves.Clear(); await Task.Delay(100);
+            SelectForSmoke(canProtocols, 1); curves.Clear(); await Task.Delay(100);
             ModuleCheck(usart.Receiver.Stats().Samples > count && usart.Receiver.Stats().FastChannels == 9, "CAN 切换配置清除了 USART");
-            SelectForSmoke(motorProfiles, 0);
+            SelectForSmoke(canProtocols, 0);
             await Task.Run(delegate { usart.Receiver.StopRecording(); });
             var stats = usart.Receiver.Stats();
             ModuleCheck(stats.RecordWritten > 0 && stats.RecordDropped == 0 && stats.CrcErrors == 0 && stats.Missing == 0, "USART 录波错误或模拟缺口");

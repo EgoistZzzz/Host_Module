@@ -2,7 +2,7 @@ using System;
 
 namespace MotorHost
 {
-    public enum SessionState { Disconnected, Configuring, Idle, PreStop, Preflight, Enabling, Running, Stopping, SettingPreStop, Servicing }
+    public enum SessionState { Disconnected, Configuring, Idle, PreStop, Preflight, Enabling, Running, Stopping, SettingPreStop, Servicing, UpgradingFirmware }
 
     // All state changes and serial writes are owned by one worker thread.
     // Tick accepts monotonic milliseconds so the complete enable/stop sequence is testable offline.
@@ -26,6 +26,8 @@ namespace MotorHost
         public event Action<int> IdReceived;
         public event Action<SettingResult> SettingReceived;
         public event Action<CanFrame> TestFrameReceived;
+        internal event Action<string> FirmwareProgress;
+        FirmwareUpgrade firmwareUpgrade;
 
         ICanTransport link;
         SlcanFramer framer = new SlcanFramer();
@@ -114,7 +116,7 @@ namespace MotorHost
             if (!connectionSettings.Profile.Fd)
             {
                 LastMotionSent = null;
-                SetState(SessionState.PreStop, "40H 启动准备：静默 150 ms，随后控制帧直接使能；无禁能状态回读", now);
+                SetState(SessionState.PreStop, "CAN 2.0B 启动准备：静默 150 ms，随后控制帧直接使能；无禁能状态回读", now);
                 return;
             }
             SetState(SessionState.PreStop, "启动准备：发送停止，等待设备确认", now);
@@ -135,13 +137,13 @@ namespace MotorHost
             if (!command.Supported) throw new InvalidOperationException("当前固件未实现此指令，仅允许预览。");
             if (command.Profile != connectionSettings.Profile) throw new InvalidOperationException("设置与连接的电机配置不一致。");
             if (!command.Profile.Fd && command.WritesFlash && !command.ManualStopConfirmed)
-                throw new InvalidOperationException("40H 没有禁能状态回读；请先人工确认停机，再执行单次 Flash 设置。");
+                throw new InvalidOperationException("CAN 2.0B 没有禁能状态回读；请先人工确认停机，再执行单次 Flash 设置。");
             pendingSetting = command; settingResponded = false; jointId = command.JointId;
             verifyingClassicId = false;
             if (command.WritesFlash)
             {
                 stopAck = false;
-                if (!command.Profile.Fd) { SetState(SessionState.SettingPreStop, "40H：已人工确认停机，保持静默后执行一次设置", now); return; }
+                if (!command.Profile.Fd) { SetState(SessionState.SettingPreStop, "CAN 2.0B：已人工确认停机，保持静默后执行一次设置", now); return; }
                 SetState(SessionState.SettingPreStop, "关节设置：先停止并等待确认", now);
                 Send(Protocol.Enable(jointId, false));
             }
@@ -152,6 +154,35 @@ namespace MotorHost
             SetState(SessionState.Servicing, pendingSetting.Name + "：已发送，等待应答", now);
             Send(pendingSetting.Frame());
         }
+        internal void UpgradeFirmware(int id, FirmwareImage image, byte[] version, double now)
+        {
+            if (State != SessionState.Idle || !connectionSettings.Profile.Fd)
+                throw new InvalidOperationException("请在 CAN FD 连接空闲时开始固件升级。");
+            if (id < 1 || id > 255 || image == null || version == null || version.Length != 4)
+                throw new ArgumentException("固件、目标版本或关节 ID 无效。");
+            jointId = id;
+            firmwareUpgrade = new FirmwareUpgrade(id, image, version, Send, ReportFirmware,
+                FinishFirmware);
+            SetState(SessionState.UpgradingFirmware, "固件升级 · 等待禁能应答", now);
+            ReportFirmware("固件升级 · 等待禁能应答");
+            try { firmwareUpgrade.Begin(now); }
+            catch (Exception ex) { BreakLink("固件升级 · 通信中断：" + ex.Message, now); }
+        }
+
+        void ReportFirmware(string message)
+        {
+            if (FirmwareProgress != null) FirmwareProgress(message);
+        }
+
+        void FinishFirmware(bool success, string summary, double now)
+        {
+            bool reconnect = !success && firmwareUpgrade.InstallationRequested;
+            firmwareUpgrade = null;
+            ReportFirmware(summary);
+            if (reconnect) CloseLink(summary + " 已断开 CAN，请重新连接后查询版本。", now);
+            else SetState(SessionState.Idle, summary, now);
+        }
+
         public void Stop(int selectedId, string reason, double now, bool disconnect)
         {
             if (State == SessionState.Disconnected) return;
@@ -161,6 +192,14 @@ namespace MotorHost
                 Log("已发送的 Flash 设置不可撤回；若未收到确认，请重新查询 ID 或核对零点，不自动重发。");
             pendingSetting = null;
             verifyingClassicId = false;
+            if (firmwareUpgrade != null)
+            {
+                bool installing = firmwareUpgrade.InstallationRequested;
+                firmwareUpgrade = null;
+                reason = installing ? reason + "；安装请求已发出，升级结果未知" : reason + "；已取消固件升级";
+                disconnect |= installing;
+                ReportFirmware(reason);
+            }
             if (Active == null && selectedId >= 1 && selectedId <= 255) jointId = selectedId;
             closeAfterStop = disconnect; stopReason = reason; stopAck = false;
             if (!connectionSettings.Profile.Fd)
@@ -200,7 +239,7 @@ namespace MotorHost
                             {
                                 LastFeedback = null; LastFeedbackAt = now;
                                 runUntil = Active.DurationSeconds == 0 ? double.PositiveInfinity : now + Active.DurationSeconds * 1000;
-                                SetState(SessionState.Running, "40H 正在发送控制 · " + Active.FrequencyHz + " Hz；使能/模式状态未知", now);
+                                SetState(SessionState.Running, "CAN 2.0B 正在发送控制 · " + Active.FrequencyHz + " Hz；使能/模式状态未知", now);
                                 SendMotion(now);
                             }
                             break;
@@ -245,11 +284,16 @@ namespace MotorHost
                         else if (now - enteredAt > 500)
                         { pendingSetting = null; SetState(SessionState.Idle, "没有停止应答，未执行 Flash 设置", now); }
                         break;
+                    case SessionState.UpgradingFirmware:
+                        firmwareUpgrade.Tick(now);
+                        break;
                     case SessionState.Servicing:
                         if (now - enteredAt >= 1000)
                         {
                             string result = verifyingClassicId ? "改 ID 应答后未收到新 ID 查询确认；请核对设备，不自动重写 Flash" :
-                                settingResponded ? "ID 查询完成" : "查询/设置应答超时；未自动重发，请检查目标 ID 与连接";
+                                settingResponded ? "ID 查询完成" :
+                                pendingSetting != null && pendingSetting.Kind == SettingKind.QueryVersion ? "版本查询超时；请检查目标 ID、CAN 设置及固件是否支持查询。" :
+                                "查询/设置应答超时；未自动重发，请检查目标 ID 与连接";
                             verifyingClassicId = false;
                             pendingSetting = null; SetState(SessionState.Idle, result, now);
                         }
@@ -263,7 +307,7 @@ namespace MotorHost
                     case SessionState.Stopping:
                         if (!connectionSettings.Profile.Fd)
                         {
-                            if (now - enteredAt >= 150)
+                            if (now - enteredAt >= (Active != null && Active.Mode == MotionMode.Speed ? 550 : 150))
                             {
                                 string result = stopReason + " · 已停发；设备依赖通信超时停机，禁能状态未知";
                                 if (closeAfterStop) CloseLink(result + "，连接已断开", now);
@@ -303,24 +347,31 @@ namespace MotorHost
             if (Trace != null) Trace("RX " + frame.LogDescription);
             if (FrameTraced != null) FrameTraced(false, frame);
             RxCount++;
+            if (firmwareUpgrade != null) { firmwareUpgrade.Receive(frame, now); return; }
             if (!connectionSettings.Profile.Fd) { ReceiveClassic(frame, now); return; }
             if (!frame.Fd) return;
             string decoded = ReplyText.Describe(frame);
-            if (connectionSettings.Profile == MotorProfile.P60 && frame.Data.Length == 16 && frame.Data[0] == 0x85)
-                decoded += "（60P getuniqueID 未实现；原始返回不保证唯一身份）";
+            if (frame.Data.Length == 16 && frame.Data[0] == 0x85 && EmptyMcuId(frame.Data))
+                decoded += "（MCUID 全零，设备可能未实现唯一标识）";
             if (decoded.Length > 0) Log(decoded.Replace("\r\n", " | "));
-            if (frame.Id == jointId && frame.Data.Length > 0 && frame.Data[0] >= 0xA1 && frame.Data[0] <= 0xA4 && decoded.Length > 0 && TestFrameReceived != null)
+            if (frame.Id == jointId && frame.Data.Length > 0 && frame.Data[0] >= 0xA1 && frame.Data[0] <= 0xA5 && decoded.Length > 0 && TestFrameReceived != null)
                 TestFrameReceived(frame);
             if (State == SessionState.Servicing && pendingSetting != null && pendingSetting.Matches(frame))
             {
                 settingResponded = true;
                 if (pendingSetting.Kind != SettingKind.QueryId)
                 {
+                    if (pendingSetting.Kind == SettingKind.QueryStatus)
+                    {
+                        Feedback measured = Feedback.Decode(frame, connectionSettings.Profile);
+                        decoded = "当前状态：" + measured.ModeName + " · " + measured.ErrorText;
+                    }
                     var result = new SettingResult { Kind = pendingSetting.Kind,
                         Success = pendingSetting.Kind != SettingKind.SetZero || frame.Data[1] == 1,
                         NewId = pendingSetting.Kind == SettingKind.ChangeId ? pendingSetting.NewId : 0, Text = decoded };
                     if (result.NewId != 0) jointId = result.NewId;
-                    LastFeedback = null; LastFeedbackAt = double.NegativeInfinity;
+                    if (result.Kind == SettingKind.ChangeId || result.Kind == SettingKind.SetZero)
+                    { LastFeedback = null; LastFeedbackAt = double.NegativeInfinity; }
                     pendingSetting = null;
                     if (SettingReceived != null) SettingReceived(result);
                     SetState(SessionState.Idle, decoded, now);
@@ -358,6 +409,17 @@ namespace MotorHost
             foreach (var sent in classicSent)
                 if (sent.Value == frame.ToSlcan()) { Log("忽略与近期控制 TX 完全相同的 RX（疑似适配器本地回显）"); return; }
             byte[] d = frame.Data;
+            if (State == SessionState.Servicing && pendingSetting != null &&
+                (pendingSetting.Kind == SettingKind.QueryVersion || pendingSetting.Kind == SettingKind.QueryPosition) &&
+                pendingSetting.Matches(frame))
+            {
+                string decoded = ReplyText.Describe(frame);
+                var result = new SettingResult { Kind = pendingSetting.Kind, Success = true, Text = decoded };
+                pendingSetting = null;
+                if (SettingReceived != null) SettingReceived(result);
+                SetState(SessionState.Idle, decoded, now);
+                return;
+            }
             if (frame.Id == 0x7FF)
             {
                 bool discovered = d[0] == 0xFF && d[1] == 0xFF && d[2] == 1 && d[3] == 0 && d[4] > 0;
@@ -380,15 +442,16 @@ namespace MotorHost
                 {
                     verifyingClassicId = true; enteredAt = now;
                     Log("收到改 ID 成功候选，正在单次查询新 ID；不重写 Flash");
-                    Send(new SettingCommand(SettingKind.QueryId, jointId, 1, MotorProfile.H40).Frame()); return;
+                    Send(new SettingCommand(SettingKind.QueryId, jointId, 1, connectionSettings.Profile).Frame()); return;
                 }
-                string result = d[3] == 3 ? "零点设置返回 03（成功候选，Flash 未校验）" : "零点设置返回 00；零点仍可能已被改写，请核对设备";
+                bool zeroAccepted = d[3] == 1 || d[3] == 3;
+                string result = zeroAccepted ? "零点设置返回 " + d[3].ToString("X2") + "（成功候选，Flash 未校验）" : "零点设置返回 00；零点仍可能已被改写，请核对设备";
                 pendingSetting = null; LastFeedback = null; LastFeedbackAt = double.NegativeInfinity;
-                if (SettingReceived != null) SettingReceived(new SettingResult { Kind = SettingKind.SetZero, Success = d[3] == 3, Text = result });
+                if (SettingReceived != null) SettingReceived(new SettingResult { Kind = SettingKind.SetZero, Success = zeroAccepted, Text = result });
                 SetState(SessionState.Idle, result, now); return;
             }
             if (frame.Id != jointId) return;
-            Feedback value = Feedback.Decode(frame, MotorProfile.H40);
+            Feedback value = Feedback.Decode(frame, connectionSettings.Profile);
             if (value != null)
             {
                 LastFeedback = value; LastFeedbackAt = now;
@@ -396,17 +459,29 @@ namespace MotorHost
             }
             else
             {
-                TemperatureReading temp = ClassicProtocol.DecodeTemperature(frame);
+                TemperatureReading temp = connectionSettings.Profile.PlanetaryFeedback ? null : ClassicProtocol.DecodeTemperature(frame);
                 if (temp != null && TemperatureReceived != null) TemperatureReceived(temp);
-                else if (d[0] >> 5 == 2 || d[0] >> 5 == 4) Log("40H 简略反馈：无有效位置/速度/电流字段；" + ClassicProtocol.ErrorText(d[0] & 31));
+                else if (d[0] >> 5 == 2 || d[0] >> 5 == 4) Log("CAN 2.0B 简略反馈：无有效位置/速度/电流字段；" + ClassicProtocol.ErrorText(d[0] & 31));
             }
             int type = d[0] >> 5;
             if ((type == 1 || type == 2 || type == 4 || type == 5) && (d[0] & 31) != 0 && State == SessionState.Running)
-                Stop(jointId, "40H " + ClassicProtocol.ErrorText(d[0] & 31), now, false);
+                Stop(jointId, "CAN 2.0B " + ClassicProtocol.ErrorText(d[0] & 31), now, false);
+        }
+
+        static bool EmptyMcuId(byte[] payload)
+        {
+            for (int i = 1; i <= 12; i++) if (payload[i] != 0) return false;
+            return true;
         }
 
         void BreakLink(string reason, double now)
         {
+            if (firmwareUpgrade != null)
+            {
+                string prefix = firmwareUpgrade.InstallationRequested ? "固件升级结果未知：" : "固件升级中断：";
+                firmwareUpgrade = null;
+                ReportFirmware(prefix + reason);
+            }
             // Best effort only: never claim a stop was confirmed after an I/O failure.
             try { if (link != null && State != SessionState.Configuring && connectionSettings.Profile.Fd) Send(Protocol.Enable(jointId, false)); } catch { }
             CloseLink(reason + "；停止未确认", now);
@@ -415,7 +490,7 @@ namespace MotorHost
         {
             try { if (link != null) { try { Write("C"); } finally { link.Dispose(); } } }
             catch (Exception ex) { Log("释放串口：" + ex.Message); }
-            finally { link = null; Active = null; pendingSetting = null; SetState(SessionState.Disconnected, reason, now); }
+            finally { link = null; Active = null; pendingSetting = null; firmwareUpgrade = null; SetState(SessionState.Disconnected, reason, now); }
         }
         public void Dispose() { CloseLink("连接已释放", 0); }
     }

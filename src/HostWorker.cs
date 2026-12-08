@@ -40,7 +40,7 @@ namespace MotorHost
         StreamWriter log;
         volatile bool automaticLogging;
         bool appliedLogging, simulationSession;
-        MotorProfile profile = MotorProfile.P125;
+        MotorProfile profile = MotorProfile.CiH408;
         public string LogPath { get; private set; }
 
         public HostWorker(string directory, bool enableAutomaticLogging = true)
@@ -66,6 +66,7 @@ namespace MotorHost
                 if (result.Success && result.NewId != 0) selectedId = result.NewId;
                 Events.Enqueue(new HostEvent { Kind = "setting", Setting = result });
             };
+            session.FirmwareProgress += delegate(string text) { Publish("firmware", text); };
             session.TestFrameReceived += delegate(CanFrame frame)
             { Events.Enqueue(new HostEvent { Kind = "test", Frame = frame }); };
             thread = new Thread(Run); thread.IsBackground = true; thread.Name = "Motor CAN worker"; thread.Start();
@@ -123,6 +124,11 @@ namespace MotorHost
         public void QueryId() { ExecuteSetting(new SettingCommand(SettingKind.QueryId, selectedId, 1, profile)); }
         public void ExecuteSetting(SettingCommand command)
         { selectedId = command.JointId; Post(delegate(double now) { session.ExecuteSetting(command, now); }); }
+        internal void UpgradeFirmware(int id, FirmwareImage image, byte[] version)
+        {
+            selectedId = id;
+            Post(delegate(double now) { session.UpgradeFirmware(id, image, version, now); });
+        }
         public void Stop(int id) { selectedId = id; Interlocked.Exchange(ref urgentStop, 1); wake.Set(); }
         public void Disconnect(int id) { selectedId = id; Interlocked.Exchange(ref urgentDisconnect, 1); wake.Set(); }
 

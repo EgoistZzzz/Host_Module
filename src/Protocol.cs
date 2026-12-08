@@ -5,7 +5,7 @@ using System.Text;
 
 namespace MotorHost
 {
-    public enum MotionMode { Speed, Position, Current }
+    public enum MotionMode { Speed, Position, Current, Hybrid }
 
     // Immutable command snapshots: editing a textbox never changes a running frame.
     public sealed class MotionCommand
@@ -13,7 +13,7 @@ namespace MotorHost
         public readonly int JointId;
         public readonly MotorProfile Profile;
         public readonly MotionMode Mode;
-        public readonly float Target, SpeedLimit, CurrentLimit;
+        public readonly float Target, SpeedLimit, CurrentLimit, Kp, Kd, HybridSpeed, FeedForward;
         public readonly double DurationSeconds;
         public readonly int FrequencyHz;
         public double PeriodMs { get { return 1000.0 / FrequencyHz; } }
@@ -22,24 +22,33 @@ namespace MotorHost
                              float currentLimit, double duration) : this(id, mode, target, speedLimit, currentLimit, duration, 50) { }
         public MotionCommand(int id, MotionMode mode, float target, float speedLimit,
                              float currentLimit, double duration, int frequencyHz)
-            : this(id, mode, target, speedLimit, currentLimit, duration, frequencyHz, MotorProfile.P125) { }
+            : this(id, mode, target, speedLimit, currentLimit, duration, frequencyHz, MotorProfile.CiH408) { }
         public MotionCommand(int id, MotionMode mode, float target, float speedLimit,
-                             float currentLimit, double duration, int frequencyHz, MotorProfile profile)
+                             float currentLimit, double duration, int frequencyHz, MotorProfile profile,
+                             float kp = 0, float kd = 0, float hybridSpeed = 0, float feedForward = 0)
         {
             if (profile == null) throw new ArgumentNullException("profile");
             Profile = profile;
             if (id < 1 || id > 255) throw new ArgumentException("关节 ID 必须为 1～255。");
-            if (mode != MotionMode.Speed && mode != MotionMode.Position && mode != MotionMode.Current)
-                throw new ArgumentException("当前固件支持速度、位置、电流模式。");
-            float bound = mode == MotionMode.Speed ? profile.MaxSpeed : mode == MotionMode.Position ? profile.MaxPosition : profile.MaxCurrent;
+            if (!Enum.IsDefined(typeof(MotionMode), mode)) throw new ArgumentException("无效控制模式。");
+            float bound = mode == MotionMode.Speed ? profile.MaxSpeed : mode == MotionMode.Current ? profile.MaxCurrent : profile.MaxPosition;
+            if (mode == MotionMode.Hybrid)
+            {
+                Check(kp, 0, profile.Fd ? 6553.5f : 2000, "KP");
+                Check(kd, 0, profile.Fd ? 6553.5f : 300, "KD");
+                float speedBound = profile.Fd ? profile.MaxSpeed : (float)(21 * 30 / Math.PI);
+                Check(hybridSpeed, -speedBound, speedBound, "混合模式目标速度");
+                Check(feedForward, profile.Fd ? short.MinValue : -300, profile.Fd ? short.MaxValue : 300, "前馈");
+                if (profile.Fd) { CheckStep(kp, 10, "KP", "0.1"); CheckStep(kd, 10, "KD", "0.1"); CheckStep(feedForward, 1, "前馈", "1"); }
+            }
             Check(target, -bound, bound, "参考值");
             if (mode == MotionMode.Position) Check(speedLimit, profile.Fd ? 0.001f : 0.1f, profile.MaxSpeed, "位置模式速度上限");
-            if (mode != MotionMode.Current) Check(currentLimit, profile.Fd ? 0.001f : 0.1f, profile.MaxCurrentLimit, "Iq 参考限幅");
+            if (mode == MotionMode.Position || mode == MotionMode.Speed) Check(currentLimit, profile.Fd ? 0.001f : 0.1f, profile.MaxCurrent, "Iq 参考限幅");
             if (!profile.Fd)
             {
                 if (mode == MotionMode.Position) CheckStep(speedLimit, 10, "速度上限", "0.1 rpm");
-                if (mode != MotionMode.Current) CheckStep(currentLimit, 10, "Iq 限幅", "0.1 A");
-                else CheckStep(target, 100, "Iq 目标", "0.01 A");
+                if (mode == MotionMode.Speed || mode == MotionMode.Position) CheckStep(currentLimit, 10, "Iq 限幅", "0.1 A");
+                if (mode == MotionMode.Current) CheckStep(target, 100, "Iq 目标", "0.01 A");
             }
             if (frequencyHz != 20 && frequencyHz != 25 && frequencyHz != 50 && frequencyHz != 100 && frequencyHz != 200)
                 throw new ArgumentException("发送频率请选择 20、25、50、100 或 200 Hz。");
@@ -48,10 +57,11 @@ namespace MotorHost
             JointId = id; Mode = mode; Target = target; SpeedLimit = speedLimit;
             CurrentLimit = currentLimit; DurationSeconds = duration;
             FrequencyHz = frequencyHz;
+            Kp = kp; Kd = kd; HybridSpeed = hybridSpeed; FeedForward = feedForward;
         }
 
         static void CheckStep(float value, int scale, string name, string step)
-        { if (Math.Abs(value * scale - Math.Round(value * scale)) > 0.0001) throw new ArgumentException("40H " + name + "须为 " + step + " 的整数倍。"); }
+        { if (Math.Abs(value * scale - Math.Round(value * scale)) > 0.0001) throw new ArgumentException(name + "须为 " + step + " 的整数倍。"); }
 
         static void Check(float value, float min, float max, string name)
         {
@@ -60,27 +70,42 @@ namespace MotorHost
                     "～" + max.ToString(CultureInfo.InvariantCulture) + "）。");
         }
 
-        public int FirmwareMode { get { return Mode == MotionMode.Speed ? 4 : Mode == MotionMode.Position ? 3 : 5; } }
+        public int FirmwareMode { get { return DeviceMode(Mode); } }
+        internal static int DeviceMode(MotionMode mode)
+        { return mode == MotionMode.Hybrid ? 2 : mode == MotionMode.Speed ? 4 : mode == MotionMode.Position ? 3 : 5; }
         public bool SameReferences(MotionCommand other)
         {
             return other != null && Profile == other.Profile && JointId == other.JointId && Mode == other.Mode && Target == other.Target &&
-                (Mode == MotionMode.Current || CurrentLimit == other.CurrentLimit) &&
+                (Mode != MotionMode.Hybrid || (Kp == other.Kp && Kd == other.Kd && HybridSpeed == other.HybridSpeed && FeedForward == other.FeedForward)) &&
+                (Mode == MotionMode.Current || Mode == MotionMode.Hybrid || CurrentLimit == other.CurrentLimit) &&
                 (Mode != MotionMode.Position || SpeedLimit == other.SpeedLimit);
         }
         public string TargetText
         {
-            get { return (Mode == MotionMode.Position ? "位置 " : Mode == MotionMode.Speed ? "速度 " : "电流 ") +
-                Target.ToString("G7", CultureInfo.InvariantCulture) + (Mode == MotionMode.Position ? " °" : Mode == MotionMode.Speed ? " rpm" : " A"); }
+            get { return (Mode == MotionMode.Position || Mode == MotionMode.Hybrid ? "位置 " : Mode == MotionMode.Speed ? "速度 " : "电流 ") +
+                Target.ToString("G7", CultureInfo.InvariantCulture) + (Mode == MotionMode.Position || Mode == MotionMode.Hybrid ? " °" : Mode == MotionMode.Speed ? " rpm" : " A"); }
         }
         public string ReferenceText
         {
-            get { return TargetText + (Mode == MotionMode.Position ? "，输出轴限速 " + SpeedLimit.ToString("G7", CultureInfo.InvariantCulture) + " rpm" : "") +
+            get { if (Mode == MotionMode.Hybrid) return TargetText + "，速度 " + HybridSpeed.ToString("G7", CultureInfo.InvariantCulture) + " rpm";
+                return TargetText + (Mode == MotionMode.Position ? "，输出轴限速 " + SpeedLimit.ToString("G7", CultureInfo.InvariantCulture) + " rpm" : "") +
                 (Mode != MotionMode.Current ? "，Iq 限幅 " + CurrentLimit.ToString("G7", CultureInfo.InvariantCulture) + " A" : ""); }
         }
 
         public CanFrame Frame(byte sequence)
         {
             if (!Profile.Fd) return ClassicProtocol.Motion(this);
+            if (Mode == MotionMode.Hybrid)
+            {
+                byte[] mixed = new byte[16]; mixed[0] = 0x11;
+                Protocol.Write16(mixed, 1, (int)Math.Round(Kp * 10));
+                Protocol.Write16(mixed, 3, (int)Math.Round(Kd * 10));
+                Protocol.WriteFloat(mixed, 5, Target);
+                Protocol.WriteFloat(mixed, 9, HybridSpeed);
+                Protocol.Write16(mixed, 13, (int)FeedForward);
+                mixed[15] = sequence;
+                return new CanFrame(JointId, mixed, true, false);
+            }
             byte[] data = new byte[Mode == MotionMode.Speed ? 12 : Mode == MotionMode.Position ? 16 : 6];
             data[0] = Mode == MotionMode.Speed ? (byte)0x13 : Mode == MotionMode.Position ? (byte)0x12 : (byte)0x14;
             Protocol.WriteFloat(data, 1, Target);
@@ -127,19 +152,19 @@ namespace MotorHost
 
     public sealed class Feedback
     {
-        public MotorProfile Profile = MotorProfile.P125;
+        public MotorProfile Profile = MotorProfile.CiH408;
         public bool HasTemperature = true;
         public int JointId, Mode, Errors;
         public float Position, Speed, Iq;
-        public int MotorTemperature, MosTemperature;
+        public float MotorTemperature, MosTemperature;
         // 125P/100P snapshots send a constant; 60P uses sampled bus voltage; 40H has no voltage field.
         public float ProtocolVoltage;
         public bool Finite { get { return Protocol.IsFinite(Position) && Protocol.IsFinite(Speed) && Protocol.IsFinite(Iq); } }
         public static Feedback Decode(CanFrame frame)
-        { return Decode(frame, MotorProfile.P125); }
+        { return Decode(frame, MotorProfile.CiH408); }
         public static Feedback Decode(CanFrame frame, MotorProfile profile)
         {
-            if (!profile.Fd) return ClassicProtocol.Decode(frame);
+            if (!profile.Fd) return ClassicProtocol.Decode(frame, profile);
             if (!frame.Fd) return null;
             if (frame.Data.Length != 16 || frame.Data[0] != 0x80) return null;
             byte[] d = frame.Data;
@@ -152,7 +177,7 @@ namespace MotorHost
         public string ModeName
         {
             get { switch (Mode) { case -1: return "未知（无状态字段）"; case 0: return "停止标记"; case 1: return "使能标记";
-                case 3: return "位置模式"; case 4: return "速度模式"; case 5: return "电流模式";
+                case 2: return "力位混合模式"; case 3: return "位置模式"; case 4: return "速度模式"; case 5: return "电流模式";
                 default: return "未知模式 " + Mode; } }
         }
         public string ErrorText
@@ -163,8 +188,8 @@ namespace MotorHost
                 if (Errors == 0) return "0x000 · 无故障";
                 var names = new List<string>();
                 int known = 0;
-                int[] bits = { 10, 9, 8, 7, 5 };
-                string[] labels = { "母线过压", "母线欠压", "MOS 过温", "电机过温", "过流" };
+                int[] bits = { 11, 10, 9, 8, 7, 6, 5, 4 };
+                string[] labels = { "指令超限", "母线过压", "母线欠压", "MOS 过温", "电机过温", "堵转", "过流", "编码器数据错误" };
                 for (int i = 0; i < bits.Length; i++)
                     if ((Errors & (1 << bits[i])) != 0) { names.Add(labels[i]); known |= 1 << bits[i]; }
                 if ((Errors & ~known) != 0) names.Add("其他故障位");
@@ -185,6 +210,11 @@ namespace MotorHost
         }
         public static string Hex(byte[] data, bool spaces)
         { return data.Length == 0 ? (spaces ? "（无数据）" : "") : spaces ? "0x" + BitConverter.ToString(data).Replace("-", " 0x") : BitConverter.ToString(data).Replace("-", ""); }
+        internal static uint Read32(byte[] buffer, int offset)
+        { return (uint)buffer[offset] << 24 | (uint)buffer[offset + 1] << 16 | (uint)buffer[offset + 2] << 8 | buffer[offset + 3]; }
+
+        internal static void Write16(byte[] buffer, int offset, int value)
+        { buffer[offset] = (byte)(value >> 8); buffer[offset + 1] = (byte)value; }
         public static void WriteFloat(byte[] buffer, int offset, float value)
         {
             byte[] data = BitConverter.GetBytes(value);

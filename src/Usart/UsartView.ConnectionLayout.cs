@@ -58,13 +58,26 @@ namespace PhaseCurrentHost
             captureSettingsPopup.Size = new Size(width + captureSettingsPopup.Padding.Horizontal,
                 captureSettingsPanel.Height + captureSettingsPopup.Padding.Vertical);
         }
+        internal void RefreshConnectionLayout()
+        {
+            UpdateConnectionLayout();
+            ConnectionBar.PerformLayout();
+        }
+
         void UpdateConnectionLayout()
         {
             if (arrangingConnection || captureSettingsHost == null || ConnectionBar.ClientSize.Width < 1) return;
             bool logic = SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile;
-            int fullWidth = OccupiedWidth(source.Parent) + CommonOptionsWidth + LogicOptionsWidth() +
-                OccupiedWidth(connect) + OccupiedWidth(record) + ConnectionBar.Padding.Horizontal + 4;
-            bool collapse = logic && fullWidth > ConnectionBar.ClientSize.Width;
+            int available = Math.Max(1, ConnectionBar.ClientSize.Width - ConnectionBar.Padding.Horizontal);
+            int primary = OccupiedWidth(source.Parent) + OccupiedWidth(connect) + OccupiedWidth(record) + 4;
+            int fullWidth = primary + CommonOptionsWidth + LogicOptionsWidth();
+            bool collapse = logic && fullWidth > available;
+            bool wrap = !logic || (collapse && primary + FieldGroupWidth(baudField) + OccupiedWidth(captureSettings) > available);
+            if (ConnectionBar.WrapContents != wrap) ConnectionBar.WrapContents = wrap;
+            bool wrapCommon = !logic && CommonOptionsWidth > available;
+            if (commonOptions.WrapContents != wrapCommon) commonOptions.WrapContents = wrapCommon;
+            Size maximum = wrapCommon ? new Size(available, 0) : Size.Empty;
+            if (commonOptions.MaximumSize != maximum) commonOptions.MaximumSize = maximum;
             if (collapse == connectionSettingsCollapsed) {
                 captureSettings.Visible = collapse;
                 return;

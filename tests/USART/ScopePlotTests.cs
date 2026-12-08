@@ -76,7 +76,7 @@ public static class ScopePlotTests
         });
         test("CAN feedback identity, validated values, gaps, bounded history and independent scope source", delegate {
             var history = new CanFeedbackHistory();
-            var value = new Feedback { Profile = MotorProfile.P125, Mode = 3, Position = 10, Speed = 2, Iq = -.5f };
+            var value = new Feedback { Profile = MotorProfile.CiH408, Mode = 3, Position = 10, Speed = 2, Iq = -.5f };
             history.Add(100, value); history.Add(100.02, value);
             Check(history.Count == 2 && history.Last.Value.Value(0) == 10 && history.Last.Value.Value(2) == -.5f, "feedback mapping");
             value.Speed = float.NaN; history.Add(100.03, value); Check(history.Count == 2, "nonfinite feedback accepted");
@@ -172,7 +172,7 @@ public static class ScopePlotTests
                 var feedback = new CanFeedbackHistory(); scope.AttachFeedback(feedback);
                 double now = HostTime.Now;
                 history.Add(now, new MotionCommand(1, MotionMode.Speed, 2, 1, 1, 0, 50));
-                feedback.Add(now + .001, new Feedback { Profile = MotorProfile.P125, Mode = 4, Position = 1, Speed = 2, Iq = 3 });
+                feedback.Add(now + .001, new Feedback { Profile = MotorProfile.CiH408, Mode = 4, Position = 1, Speed = 2, Iq = 3 });
                 var window = scope.BindChannel(ScopeChannel.Reference(1), null, Point.Empty);
                 var feedbackWindow = scope.BindChannel(ScopeChannel.Feedback(1), null, Point.Empty);
                 Check(window != null && window.Chart.Series[0].Samples.Length == 1 && scope.Browser.Count(FrameKind.Fast) == 0,

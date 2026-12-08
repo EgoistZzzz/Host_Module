@@ -36,8 +36,13 @@ namespace MotorHost
     public sealed class SimulatedTransport : ICanTransport
     {
         readonly MotorProfile profile;
-        public SimulatedTransport() : this(MotorProfile.P125) { }
-        public SimulatedTransport(MotorProfile selectedProfile) { profile = selectedProfile; }
+        internal readonly SimulatedFirmware Firmware;
+        public SimulatedTransport() : this(MotorProfile.CiH408) { }
+        public SimulatedTransport(MotorProfile selectedProfile)
+        {
+            profile = selectedProfile;
+            Firmware = new SimulatedFirmware();
+        }
         readonly StringBuilder incoming = new StringBuilder();
         bool opened, channel, enabled;
         float position = -20, speed, target, speedLimit = 1, currentLimit = 1;
@@ -63,7 +68,7 @@ namespace MotorHost
             }
             if (!enabled || FaultCode != 0) { speed = 0; return; }
             if (mode == 4) { speed = target; position += (float)(speed * 6 * dt); }
-            else if (mode == 3)
+            else if (mode == 3 || mode == 2)
             {
                 double distance = target - position;
                 double step = Math.Min(Math.Abs(distance), speedLimit * 6 * dt) * Math.Sign(distance);
@@ -87,6 +92,12 @@ namespace MotorHost
             if (!profile.Fd) { WriteClassic(frame); return; }
             if (frame.Id == 0 && frame.Data.Length == 8 && Array.TrueForAll(frame.Data, delegate(byte b) { return b == 0; }))
             { Reply(new CanFrame(0, new byte[] { 0x80, (byte)id }, true, false)); return; }
+            if (frame.Id == SettingCommand.VersionIdBase + id)
+            {
+                byte[] reply = Firmware.Reply(frame.Data, previous, DropSettingAck);
+                if (reply != null) Reply(new CanFrame(frame.Id, reply, true, frame.Brs));
+                return;
+            }
             if (frame.Id != id) return;
             byte[] d = frame.Data;
             if (d.Length == 0) return;
@@ -100,7 +111,7 @@ namespace MotorHost
             else if (d[0] == 0x05 && d.Length == 1)
             {
                 byte[] uid = new byte[16]; uid[0] = 0x85;
-                if (profile != MotorProfile.P60) for (int i = 1; i <= 12; i++) uid[i] = (byte)i;
+                for (int i = 1; i <= 12; i++) uid[i] = (byte)i;
                 if (!DropSettingAck) Reply(new CanFrame(id, uid, true, false));
             }
             else if (d[0] == 0x02 && d.Length == 3 && d[1] == id && d[2] != 0)
@@ -113,6 +124,16 @@ namespace MotorHost
                 byte[] result = new byte[6]; result[0] = 0x83; result[1] = 1;
                 Protocol.WriteFloat(result, 2, position); position = 0;
                 if (!DropSettingAck) Reply(new CanFrame(id, result, true, false));
+            }
+            else if (d[0] == 0x17 && d.Length == 1)
+            {
+                if (!DropStatus) Reply(Status());
+            }
+            else if (d[0] == 0x11 && d.Length == 16)
+            {
+                mode = 2; target = Protocol.ReadFloat(d, 5);
+                speedLimit = Math.Max(1, Math.Abs(Protocol.ReadFloat(d, 9))); currentLimit = .5f;
+                if (!DropStatus) Reply(Status());
             }
             else if ((d[0] == 0x13 && d.Length == 12) || (d[0] == 0x12 && d.Length == 16) || (d[0] == 0x14 && d.Length == 6))
             {
@@ -132,6 +153,16 @@ namespace MotorHost
                 int v = Quantize(speed * 2 * Math.PI / 60, 21, 65535);
                 float classicIq = enabled ? (mode == 5 ? target : Math.Sign(speed) * Math.Min(currentLimit, .5f)) : 0;
                 int i = Quantize(classicIq, 200, 65535);
+                if (profile.PlanetaryFeedback)
+                {
+                    p = Quantize(position * Math.PI / 180, 6.28, 65535);
+                    v = Quantize(speed * Math.PI / 30, 21, 4095);
+                    i = Quantize(classicIq, 200, 4095);
+                    bytes[1] = (byte)(p >> 8); bytes[2] = (byte)p;
+                    bytes[3] = (byte)(v >> 4); bytes[4] = (byte)((v << 4) | (i >> 8)); bytes[5] = (byte)i;
+                    bytes[6] = 102; bytes[7] = 104;
+                    return new CanFrame(id, bytes, false, false);
+                }
                 bytes[1] = (byte)(p >> 16); bytes[2] = (byte)(p >> 8); bytes[3] = (byte)p;
                 bytes[4] = (byte)(v >> 8); bytes[5] = (byte)v; bytes[6] = (byte)(i >> 8); bytes[7] = (byte)i;
                 return new CanFrame(id, bytes, false, false);
@@ -142,8 +173,7 @@ namespace MotorHost
             short iq = (short)(enabled ? (mode == 5 ? target : Math.Sign(speed) * Math.Min(currentLimit, 0.5f)) * 100 : 0);
             d[11] = (byte)(iq >> 8); d[12] = (byte)iq;
             d[13] = 76; d[14] = 77; d[15] = 96;
-            // 60P device replies keep BRS enabled regardless of the host TX default.
-            return new CanFrame(id, d, true, profile == MotorProfile.P60 || profile.DefaultBrs);
+            return new CanFrame(id, d, true, false);
         }
         static int Quantize(double value, double bound, int max)
         { return (int)Math.Max(0, Math.Min(max, (value + bound) * max / (2 * bound))); }
@@ -164,12 +194,32 @@ namespace MotorHost
                 else { result[1] = (byte)id; }
                 if (!DropSettingAck) Reply(new CanFrame(0x7FF, result, false, false)); return;
             }
+            if (frame.Id == SettingCommand.VersionIdBase + id && d[0] == 1)
+            {
+                if (!DropSettingAck)
+                    Reply(new CanFrame(frame.Id, new byte[] { 0x81, 0x28, 0x00, 0x00, 0x01, 0xFF, 0xFF, 0xFF }, false, false));
+                return;
+            }
             if (frame.Id != id) return;
+            if (d[0] == 0xE0 && d[1] == 1)
+            {
+                uint pos = (uint)Quantize(position * Math.PI / 180, 6.28, int.MaxValue);
+                byte[] result = { (byte)(0xA0 + FaultCode), 1, (byte)(pos >> 24), (byte)(pos >> 16), (byte)(pos >> 8), (byte)pos, 0, 0 };
+                if (!DropSettingAck) Reply(new CanFrame(id, result, false, false));
+                return;
+            }
             lastControl = previous;
             int type = d[0] >> 5;
             if (FaultCode == 0)
             {
-                if (type == 1)
+                if (type == 0)
+                {
+                    target = (float)((((d[3] << 8) | d[4]) * 12.56 / 65535 - 6.28) * 180 / Math.PI);
+                    int velocity = (d[5] << 4) | (d[6] >> 4);
+                    speedLimit = Math.Max(1, (float)Math.Abs((velocity * 42.0 / 4095 - 21) * 30 / Math.PI));
+                    mode = 2; currentLimit = .5f; enabled = true;
+                }
+                else if (type == 1)
                 {
                     uint bits = ((uint)(d[0] & 31) << 27) | ((uint)d[1] << 19) | ((uint)d[2] << 11) | ((uint)d[3] << 3) | ((uint)d[4] >> 5);
                     target = BitConverter.ToSingle(BitConverter.GetBytes(bits), 0);
@@ -181,7 +231,7 @@ namespace MotorHost
                 else if (type == 3)
                 { mode = 5; target = (short)((d[1] << 8) | d[2]) / 100f; enabled = true; }
             }
-            if (type >= 1 && type <= 3 && !DropStatus) Reply(Status());
+            if (type <= 3 && !DropStatus) Reply(Status());
         }
         void Reply(CanFrame frame) { incoming.Append(frame.ToSlcan()).Append('\r'); }
         public void Inject(CanFrame frame) { Reply(frame); }

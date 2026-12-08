@@ -22,7 +22,7 @@ namespace MotorHost
         readonly Label summary = new Label();
         bool dirty = true;
         MotionMode mode;
-        MotorProfile motorProfile = MotorProfile.P125;
+        MotorProfile motorProfile = MotorProfile.CiH408;
         FeedbackPlot activePlot;
         bool filterInstalled, expanded;
         public bool ManualScaling
@@ -30,7 +30,7 @@ namespace MotorHost
         public bool SyncXAxes { get { return syncX.Checked; } set { syncX.Checked = value; } }
         public event Action<bool> ExpandedChanged;
         public bool Paused { get; private set; }
-        public int VisiblePlotCount { get { return mode == MotionMode.Position ? 3 : mode == MotionMode.Speed ? 2 : 1; } }
+        public int VisiblePlotCount { get { return mode == MotionMode.Hybrid || mode == MotionMode.Position ? 3 : mode == MotionMode.Speed ? 2 : 1; } }
         public double DisplayEnd { get; private set; }
         public int DisplayCount
         {
@@ -116,8 +116,8 @@ namespace MotorHost
             mode = value; stack.SuspendLayout(); stack.Controls.Clear(); stack.RowStyles.Clear(); stack.RowCount = 0;
             foreach (FeedbackPlot plot in plots)
             {
-                plot.FirmwareMode = motorProfile.Fd ? (mode == MotionMode.Position ? 3 : mode == MotionMode.Speed ? 4 : 5) : -1;
-                bool visible = plot.Channel == 2 || (plot.Channel == 1 && mode != MotionMode.Current) || (plot.Channel == 0 && mode == MotionMode.Position);
+                plot.FirmwareMode = motorProfile.Fd ? MotionCommand.DeviceMode(mode) : -1;
+                bool visible = plot.Channel == 2 || (plot.Channel == 1 && mode != MotionMode.Current) || (plot.Channel == 0 && (mode == MotionMode.Position || mode == MotionMode.Hybrid));
                 if (!visible) continue;
                 int row = stack.RowCount++; stack.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / VisiblePlotCount));
                 plot.Dock = DockStyle.Fill; stack.Controls.Add(plot, 0, row);
@@ -156,7 +156,7 @@ namespace MotorHost
         }
         public void AlignXAxes()
         {
-            FeedbackPlot source = activePlot != null && activePlot.Parent != null ? activePlot : plots[mode == MotionMode.Position ? 0 : mode == MotionMode.Speed ? 1 : 2];
+            FeedbackPlot source = activePlot != null && activePlot.Parent != null ? activePlot : plots[mode == MotionMode.Position || mode == MotionMode.Hybrid ? 0 : mode == MotionMode.Speed ? 1 : 2];
             foreach (FeedbackPlot plot in plots) { plot.View.X = source.View.X; plot.View.AutoX = source.View.AutoX; if (plot.Parent != null) plot.Invalidate(); }
             DisplayEnd = source.EndSeconds;
             ApplyAutomaticRanges(); UpdateSummary();
@@ -194,7 +194,7 @@ namespace MotorHost
         }
         public void AddFeedback(double receivedSeconds, Feedback feedback)
         {
-            int expected = motorProfile.Fd ? (mode == MotionMode.Position ? 3 : mode == MotionMode.Speed ? 4 : 5) : -1;
+            int expected = motorProfile.Fd ? MotionCommand.DeviceMode(mode) : -1;
             if (feedback.Profile == motorProfile && feedback.Mode == expected && History.Add(receivedSeconds, feedback)) dirty = true;
         }
         public void ClearDataLabels()
@@ -260,7 +260,7 @@ namespace MotorHost
             using (var graphics = Graphics.FromImage(bitmap))
             {
                 graphics.Clear(Color.White);
-                graphics.DrawString(motorProfile.Name + " · " + (mode == MotionMode.Position ? "位置" : mode == MotionMode.Speed ? "速度" : "电流") + "模式反馈 · 时间 (s) · " + scalingState.Text + (Paused ? " · 暂停画面" : ""), Font, Brushes.Black, 18, 12);
+                graphics.DrawString(motorProfile.Name + " · " + (mode == MotionMode.Hybrid ? "力位混合" : mode == MotionMode.Position ? "位置" : mode == MotionMode.Speed ? "速度" : "电流") + "模式反馈 · 时间 (s) · " + scalingState.Text + (Paused ? " · 暂停画面" : ""), Font, Brushes.Black, 18, 12);
                 int row = 0;
                 foreach (FeedbackPlot plot in plots) if (plot.Parent != null)
                     plot.Render(graphics, new Rectangle(0, 44 + row++ * 260, 1200, 260));

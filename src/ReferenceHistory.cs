@@ -88,9 +88,10 @@ namespace MotorHost
             if (command == null) return;
             var values = new[] { float.NaN, float.NaN, float.NaN, float.NaN, float.NaN };
             if (command.Mode == MotionMode.Position) { values[0] = command.Target; values[3] = command.SpeedLimit; }
+            else if (command.Mode == MotionMode.Hybrid) { values[0] = command.Target; values[1] = command.HybridSpeed; }
             else if (command.Mode == MotionMode.Speed) values[1] = command.Target;
             else values[2] = command.Target;
-            if (command.Mode != MotionMode.Current) values[4] = command.CurrentLimit;
+            if (command.Mode == MotionMode.Speed || command.Mode == MotionMode.Position) values[4] = command.CurrentLimit;
             if (Append(hostSeconds, values, !active)) active = true;
         }
         internal void End(double hostSeconds)
