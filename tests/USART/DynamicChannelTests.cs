@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -12,145 +12,211 @@ public static class DynamicChannelTests
 {
     static void Check(bool value, string message) { if (!value) throw new Exception(message); }
     static readonly BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
-    public static byte[] Golden { get { return File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "dynamic-channels-float32.bin")); } }
-    static byte[] Frame(int channels, int groups, uint index = 0)
-    {
-        var b = new byte[16 + channels * groups * 4]; b[0] = 80; b[1] = 67; b[2] = 85; b[3] = 82;
-        WireProtocol.PutU32(b, 4, index); b[8] = (byte)groups; b[9] = (byte)(groups >> 8); b[10] = 4; b[11] = (byte)channels;
-        for (int i = 0; i < groups; i++) for (int c = 0; c < channels; c++) Buffer.BlockCopy(BitConverter.GetBytes(c * 1000 + i / 8f), 0, b, 16 + (i * channels + c) * 4, 4);
-        WireProtocol.PutU32(b, 12, WireProtocol.FrameCrc(b)); return b;
-    }
-    static byte[] Join(params byte[][] blocks) { return blocks.SelectMany(delegate(byte[] b) { return b; }).ToArray(); }
-    static byte[] CurrentFrame(int channels = 9, int groups = 32, uint index = 0)
-    {
-        byte[] legacy = Frame(channels, groups, index), b = new byte[legacy.Length - 1];
-        Buffer.BlockCopy(legacy, 0, b, 0, 10); Buffer.BlockCopy(legacy, 11, b, 10, legacy.Length - 11);
-        WireProtocol.PutU32(b, 11, WireProtocol.CurrentFrameCrc(b, b.Length)); return b;
-    }
-    static List<CurrentBlock> Parse(byte[] bytes, int chunk, out StreamParser parser)
-    {
-        parser = new StreamParser(); var blocks = new List<CurrentBlock>();
-        for (int i = 0; i < bytes.Length; i += chunk) { parser.Feed(bytes, i, Math.Min(chunk, bytes.Length - i), blocks.Add); Check(parser.BufferedBytes <= WireProtocol.MaxFrameBytes, "unbounded parser"); }
-        parser.Flush(blocks.Add, true); return blocks;
-    }
+    static byte[] Frame(int channels, int rows)
+    { return WireProtocol.EncodeFrames(rows, channels, delegate(int row, int channel) { return channel * 1000 + row * .125f; }); }
+
     static void Feed(Receiver receiver, byte[] bytes)
-    {
-        typeof(Receiver).GetField("replaying", Hidden).SetValue(receiver, true);
-        typeof(Receiver).GetMethod("Feed", Hidden).Invoke(receiver, new object[] { bytes, bytes.Length });
-    }
+    { typeof(Receiver).GetMethod("Feed", Hidden).Invoke(receiver, new object[] { bytes, bytes.Length }); }
+
     public static void Run(Action<string, Action> test)
     {
-        test("current PCUR: independent no-version vectors preserve raw floats across arbitrary chunks", delegate {
-            byte[] bytes = File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "pcur-no-version.bin"));
-            foreach (int chunk in new[] { 1, 7, 15, 31, 1167, 4096, 65536 }) {
-                StreamParser parser; var blocks = Parse(bytes, chunk, out parser); int[] channels = { 1, 2, 3, 4, 9, 12, 64 };
-                Check(blocks.Count == 7 && parser.Samples == 448 && parser.CrcErrors == 0 && parser.NoiseBytes == 0, "golden totals");
-                for (int k = 0; k < blocks.Count; k++) {
-                    Check(blocks[k].Version == WireProtocol.NoWireVersion && blocks[k].ChannelCount == channels[k], "version fabricated or CH count wrong");
-                    for (int i = 0; i < blocks[k].SampleCount; i++) for (int c = 0; c < channels[k]; c++)
-                        Check(blocks[k].Values[i * channels[k] + c] == channels[k] * 1000 + c * 10 + i * .125f, "float offset/order changed");
+        test("JustFloat independent byte vectors preserve sign, little endian and channel count across every read split", delegate {
+            byte[] data = { 0,0,0x80,0x3f, 0,0,0x20,0xc0, 0,0,0x80,0x7f,
+                            0,0,0x80,0x40, 0,0,0x80,0x7f };
+            for (int split = 0; split <= data.Length; split++)
+            {
+                var p = new StreamParser(); var blocks = new List<CurrentBlock>();
+                p.Feed(data, 0, split, blocks.Add); p.Feed(data, split, data.Length - split, blocks.Add);
+                Check(blocks.Count == 2 && blocks[0].Values.SequenceEqual(new[] { 1f, -2.5f }) &&
+                    blocks[1].ChannelCount == 1 && blocks[1].FirstIndex == 1 && blocks[1].Values[0] == 4, "wrong frame");
+                Check(p.ValidBytes == data.Length && p.NoiseBytes == 0 && p.Samples == 2, "wrong stats");
+            }
+        });
+        test("JustFloat keeps a split frame and recovers after oversized, misaligned and truncated data", delegate {
+            var p = new StreamParser(); var blocks = new List<CurrentBlock>();
+            byte[] good = Frame(7, 1), tail = { 0, 0, 0x80, 0x7f };
+            byte[] bad = Enumerable.Repeat((byte)0x55, 10000).Concat(tail).Concat(new byte[] { 0x01 }).Concat(tail).ToArray();
+            p.Feed(bad, 0, bad.Length, blocks.Add);
+            p.Feed(good, 0, good.Length - 1, blocks.Add); p.Flush(blocks.Add);
+            Check(p.BufferedBytes == good.Length - 1 && blocks.Count == 0, "incomplete frame emitted");
+            p.Feed(good, good.Length - 1, 1, blocks.Add);
+            p.Feed(good, 0, good.Length - 1, blocks.Add); p.Flush(blocks.Add, true);
+            Check(blocks.Count == 1 && blocks[0].BreakBefore && p.InvalidPayloads == 3 && p.NoiseBytes == bad.Length + good.Length - 1, "recovery");
+        });
+        test("JustFloat firmware layouts use 32/60 bytes, with nominal sample time independent of baud", delegate {
+            using (var r = new Receiver())
+            {
+                Feed(r, Frame(7, 2));
+                Feed(r, Frame(14, 2));
+                Check(r.Stats().Samples == 4 && r.Stats().FastChannels == 14 && r.Stats().ValidBytes == 184, "layout or stats");
+                var cache = r.CacheSnapshot();
+                Check(cache[2].BreakBefore && Math.Abs(cache[1].Seconds - cache[0].Seconds - .00005) < 1e-12, "nominal time or gap");
+                Check(r.Stats().Summary().Contains("wire_sequence=none"), "device sequence invented");
+            }
+        });
+        test("JustFloat recording converts all rows to CSV without fabricating unavailable columns", delegate {
+            string dir = Path.Combine(Path.GetTempPath(), "JustFloat_" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
+            try {
+                string bin = Path.Combine(dir, "test.bin"), csv = Path.Combine(dir, "test.csv");
+                byte[] bytes = Frame(1, 1).Concat(Frame(14, 2)).ToArray();
+                using (var recorder = new RawRecorder(bin, "protocol=JustFloat")) { recorder.Add(bytes, bytes.Length); recorder.Finish(""); }
+                Check(File.ReadAllBytes(bin).SequenceEqual(bytes), "raw data differs");
+                var result = CsvData.ConvertBin(bin, csv, 3000);
+                string[] rows = File.ReadAllLines(csv);
+                Check(result.Samples == 3 && rows.Length == 4 && rows[0].EndsWith("CH13") && rows[1].EndsWith(",") &&
+                    rows[3].EndsWith("13000.125") && rows[2].Contains(",0.00033333,"), "CSV or timing");
+            } finally { File.Delete(Path.Combine(dir, "test.bin")); File.Delete(Path.Combine(dir, "test.bin.meta.txt")); File.Delete(Path.Combine(dir, "test.csv")); Directory.Delete(dir); }
+        });
+        test("previous protocol captures are rejected without replacing recordings", delegate {
+            string input = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "pcur-no-version.bin");
+            string output = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".csv");
+            bool rejected = false;
+            try { CsvData.ConvertBin(input, output, 20000); }
+            catch (InvalidDataException) { rejected = true; }
+            finally { if (File.Exists(output)) File.Delete(output); }
+            Check(rejected, "legacy recording was accepted as JustFloat");
+        });
+        test("CSV recording drains short batches and converts dynamic channels to MAT and JustFloat BIN", delegate {
+            string directory = Path.Combine(Path.GetTempPath(), "HostCsv_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string csv = StagedUsartCapture.NewPath(directory, true);
+                using (var recording = new CsvRecorder(csv, "nominal_sample_rate=100", false))
+                {
+                    recording.Add(new[] {
+                        new CurrentSample { Index = 20, Seconds = 1.25, ChannelCount = 2, RawValues = new[] { 2.5f, -3f } },
+                        new CurrentSample { Index = 22, Seconds = 1.27, ChannelCount = 1, RawValues = new[] { -8f } }
+                    });
+                    Check(!StagedUsartCapture.IsCompleteRecording(csv), "active CSV listed as complete");
+                    recording.Finish("");
+                    Check(recording.Error == null && recording.Dropped == 0 && recording.Written == new FileInfo(csv).Length, "short CSV batch not flushed");
+                }
+                var samples = StagedUsartCapture.ReadSnapshot(csv).ToArray();
+                Check(StagedUsartCapture.IsCompleteRecording(csv) && samples.Length == 2 && samples[1].BreakBefore &&
+                    samples[1].Channels == 1 && Math.Abs(samples[1].Seconds - .02) < 1e-9 && samples[0].Value(1) == -3, "recorded CSV samples changed");
+
+                string bin = Path.Combine(directory, "capture.bin"), mat = Path.Combine(directory, "capture.mat");
+                CaptureConversion.ConvertCsv(csv, bin, 20000);
+                var expected = WireProtocol.EncodeFrames(1, 2, delegate(int i, int c) { return c == 0 ? 2.5f : -3f; })
+                    .Concat(WireProtocol.EncodeFrames(1, 1, delegate { return -8f; }));
+                Check(File.ReadAllBytes(bin).SequenceEqual(expected) && StagedUsartCapture.NominalRate(bin) == 100,
+                    "rebuilt BIN or nominal rate changed");
+                CaptureConversion.ConvertCsv(csv, mat, 20000);
+                using (var reader = new BinaryReader(File.OpenRead(mat)))
+                {
+                    reader.BaseStream.Position = 126;
+                    Check(reader.ReadByte() == 'I' && reader.ReadByte() == 'M' && reader.ReadInt32() == 14, "MAT header invalid");
+                }
+
+                string invalid = Path.Combine(directory, "invalid.csv"), rejected = Path.Combine(directory, "invalid.mat");
+                File.WriteAllText(invalid, "nominal_elapsed_s,channel_count,CH0\n0,1,1\n1,1,bad\n");
+                bool threw = false;
+                try { CaptureConversion.ConvertCsv(invalid, rejected, 100); } catch (InvalidDataException) { threw = true; }
+                Check(threw && !File.Exists(rejected) && Directory.GetFiles(directory, "*.partial").Length == 0, "invalid conversion left a partial export");
+            }
+            finally
+            {
+                if (Directory.Exists(directory))
+                {
+                    foreach (string file in Directory.GetFiles(directory)) File.Delete(file);
+                    Directory.Delete(directory);
                 }
             }
         });
-        test("current PCUR: three/four channels cannot be mistaken for legacy version bytes", delegate {
-            foreach (int channels in new[] { 3, 4 }) {
-                byte[] frame = null;
-                for (uint index = 0; index < 10000; index++) {
-                    byte[] b = CurrentFrame(channels, 32, index);
-                    if (b[11] >= 1 && b[11] <= 64) { frame = b; break; }
+        test("deleting a staged capture removes only the completed source and its metadata", delegate {
+            string directory = Path.Combine(Path.GetTempPath(), "HostDelete_" + Guid.NewGuid().ToString("N"));
+            string staging = Path.Combine(directory, "staged");
+            try
+            {
+                string input = StagedUsartCapture.NewPath(staging, true);
+                using (var recorder = new CsvRecorder(input, "nominal_sample_rate=100", false))
+                {
+                    bool protectedRecording = false;
+                    try { StagedUsartCapture.Delete(staging, input); } catch (IOException) { protectedRecording = true; }
+                    Check(protectedRecording && File.Exists(input) && File.Exists(input + ".meta.txt"), "deletion reached an active recording");
+                    recorder.Finish("");
                 }
-                Check(frame != null, "ambiguous header not generated"); StreamParser parser; var blocks = Parse(frame, 1, out parser);
-                Check(blocks.Count == 1 && blocks[0].ChannelCount == channels && blocks[0].Version == WireProtocol.NoWireVersion && parser.CrcErrors == 0, "legacy branch consumed current frame");
+                string export = Path.Combine(directory, Path.GetFileName(input));
+                StagedUsartCapture.ExportCopy(input, export);
+                bool protectedExport = false;
+                try { StagedUsartCapture.Delete(staging, export); } catch (ArgumentException) { protectedExport = true; }
+                var neighbor = StagedUsartCapture.NewPath(staging, false);
+                File.WriteAllText(neighbor, "keep");
+                StagedUsartCapture.Delete(staging, input);
+                Check(protectedExport && File.Exists(export) && File.Exists(export + ".meta.txt") && File.Exists(neighbor),
+                    "deletion reached an export or neighboring file");
+                Check(!File.Exists(input) && !File.Exists(input + ".meta.txt"), "staged capture or metadata remained");
+            }
+            finally
+            {
+                if (Directory.Exists(staging))
+                {
+                    foreach (string file in Directory.GetFiles(staging)) File.Delete(file);
+                    Directory.Delete(staging);
+                }
+                if (Directory.Exists(directory))
+                {
+                    foreach (string file in Directory.GetFiles(directory)) File.Delete(file);
+                    Directory.Delete(directory);
+                }
             }
         });
-        test("current PCUR: timeout keeps a split frame and corrupted/truncated frames recover", delegate {
-            byte[] frame = CurrentFrame(); var parser = new StreamParser(); var blocks = new List<CurrentBlock>();
-            parser.Feed(frame, 0, 700, blocks.Add); parser.Flush(blocks.Add);
-            Check(blocks.Count == 0 && parser.BufferedBytes == 700, "timeout discarded a valid prefix");
-            parser.Feed(frame, 700, frame.Length - 700, blocks.Add); Check(blocks.Count == 1, "split frame lost");
-            byte[] bad = (byte[])frame.Clone(); bad[100] ^= 1;
-            foreach (byte[] broken in new[] { bad, frame.Take(600).ToArray() }) {
-                StreamParser p; var recovered = Parse(Join(broken, CurrentFrame(9, 32, 64)), 13, out p);
-                Check(recovered.Count == 1 && recovered[0].FirstIndex == 64 && p.CrcErrors > 0, "bad CRC accepted or next frame lost");
+        test("staged snapshot and recording remain independently previewable and export their original contents", delegate {
+            string directory = Path.Combine(Path.GetTempPath(), "HostStage_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string csv = StagedUsartCapture.NewPath(directory, false);
+                StagedUsartCapture.SaveSnapshot(csv, new[] {
+                    new CurrentSample { Seconds = 4, Index = 80, ChannelCount = 2, RawValues = new[] { 1.25f, float.NaN } },
+                    new CurrentSample { Seconds = 4.125, Index = 81, ChannelCount = 2, RawValues = new[] { -3f, 7f }, BreakBefore = true }
+                });
+                using (var view = new Receiver())
+                {
+                    view.StartCapturePreview(csv, 8);
+                    Check(System.Threading.SpinWait.SpinUntil(delegate { return !view.Stats().Running; }, 4000), "snapshot preview stalled");
+                    var data = view.CacheSnapshot();
+                    Check(view.Stats().Error == null && data.Length == 2 && data[0].Seconds == 0 && data[1].Seconds == .125 &&
+                        data[1].BreakBefore && float.IsNaN(data[0].Value(1)) && data[1].Value(1) == 7f, "snapshot data changed after reading");
+                }
+
+                string raw = Path.ChangeExtension(StagedUsartCapture.NewPath(directory, true), ".bin");
+                byte[] bytes = WireProtocol.EncodeFrames(4, 2, delegate(int i, int c) { return i + c; });
+                using (var recording = new RawRecorder(raw, "protocol=JustFloat\r\nnominal_sample_rate=100"))
+                {
+                    recording.Add(bytes, bytes.Length);
+                    Check(!StagedUsartCapture.IsCompleteRecording(raw), "incomplete recording appeared in the staged list");
+                    using (var metadataReader = new FileStream(raw + ".meta.txt", FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                    {
+                        recording.Finish("");
+                        Check(recording.Error == null, "publishing completed metadata raced with a staging-list read");
+                    }
+                }
+                Check(StagedUsartCapture.IsCompleteRecording(raw) && StagedUsartCapture.NominalRate(raw) == 100, "completed recording metadata was not recognized");
+                string copy = Path.Combine(directory, "export.bin");
+                StagedUsartCapture.ExportCopy(raw, copy);
+                Check(File.ReadAllBytes(copy).SequenceEqual(bytes) && File.ReadAllBytes(raw).SequenceEqual(bytes) &&
+                    File.ReadAllText(copy + ".meta.txt") == File.ReadAllText(raw + ".meta.txt"), "export lost recording or metadata");
+                using (var view = new Receiver())
+                {
+                    view.StartCapturePreview(raw, StagedUsartCapture.NominalRate(raw));
+                    Check(System.Threading.SpinWait.SpinUntil(delegate { return !view.Stats().Running; }, 4000), "raw preview stalled");
+                    var data = view.CacheSnapshot();
+                    Check(view.Stats().Error == null && data.Length == 4 && data[3].Value(1) == 4 &&
+                        Math.Abs(data[3].Seconds - .03) < 1e-12, "raw preview did not use recorded sample timing");
+                }
+            }
+            finally
+            {
+                foreach (string file in Directory.GetFiles(directory)) File.Delete(file);
+                Directory.Delete(directory);
             }
         });
-        test("current PCUR: receiver reports 1167-byte bandwidth and CSV has no fabricated version", delegate {
-            byte[] frame = CurrentFrame();
-            using (var receiver = new Receiver()) {
-                Feed(receiver, frame); var stats = receiver.Stats();
-                Check(stats.Blocks == 1 && stats.ExpectedBytesPerSecond == 729375 && stats.Diagnosis.Contains("无版本字段") && stats.Summary().Contains("protocol_version=none"), "current diagnostic/budget mismatch");
-            }
-            string directory = Path.Combine(Path.GetTempPath(), "NoVersion_" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
-            try {
-                string bin = Path.Combine(directory, "current.bin"), csv = Path.Combine(directory, "current.csv"); File.WriteAllBytes(bin, frame);
-                var parsed = CsvData.ConvertBin(bin, csv, 20000); var rows = File.ReadAllLines(csv); var row = rows[1].Split(',');
-                Check(parsed.Samples == 32 && rows.Length == 33 && row[5] == "" && row[6] == "9" && row[9] == "0" && row[17] == "8000", "CSV metadata/raw CH mismatch");
-            } finally { Directory.Delete(directory, true); }
-        });
-        test("current PCUR: 12M fractional UART decode accepts the no-version frame", delegate {
-            byte[] frame = CurrentFrame(); long bits; byte[] wave = DslogicTests.Wave(frame, 100000000, 12000000, false, -1, out bits);
-            var uart = new LogicUartDecoder(100000000, 12000000, false); var parser = new StreamParser(); long groups = 0;
-            uart.Feed(wave, wave.Length, bits, delegate(byte[] bytes, int count) {
-                parser.Feed(bytes, 0, count, delegate(CurrentBlock block) { groups += block.SampleCount; });
-            });
-            Check(groups == 32 && parser.CrcErrors == 0 && uart.FramingErrors == 0, "synthetic 12M decode failed");
-        });
-        test("current PCUR: default simulator emits 15-byte headers without a version field", delegate {
-            byte[] frame = WireProtocol.EncodeCurrent(64, delegate(int i, int c) { return i * 10 + c; }); StreamParser parser; var blocks = Parse(frame, 1, out parser);
-            Check(frame.Length == 1167 && frame[10] == 9 && blocks.Count == 1 && blocks[0].FirstIndex == 64 && blocks[0].Version == WireProtocol.NoWireVersion && blocks[0].Values[287] == 318, "default simulator format");
-            bool rejected = false; try { new SequenceTracker(5000).Decode(Parse(CurrentFrame(3), 7, out parser)[0]); } catch (ArgumentException) { rejected = true; }
-            Check(rejected, "current 3-CH stream inherited the historical 5k time base");
-        });
-        test("CH golden: independent 1/2/3/4/9/12/16/32/64 layouts survive arbitrary chunks", delegate {
-            foreach (int chunk in new[] { 1, 7, 16, 31, 400, 1168, 4096, 65536 }) {
-                StreamParser parser; var blocks = Parse(Golden, chunk, out parser); int[] counts = { 1, 2, 3, 4, 9, 12, 16, 32, 64 };
-                Check(blocks.Count == counts.Length && parser.Samples == 213 && parser.CrcErrors == 0, "golden totals");
-                for (int k = 0; k < blocks.Count; k++) for (int i = 0; i < blocks[k].SampleCount; i++) for (int c = 0; c < counts[k]; c++)
-                    Check(blocks[k].ChannelCount == counts[k] && blocks[k].Values[i * counts[k] + c] == counts[k] * 1000 + c * 10 + i * .125f, "wire order mismatch");
-            }
-        });
-        test("CH header limits reject 0/65 channels, 0/257 groups and unknown versions", delegate {
-            foreach (int[] change in new[] { new[] { 8, 0 }, new[] { 9, 1 }, new[] { 10, 0 }, new[] { 10, 255 }, new[] { 11, 0 }, new[] { 11, 65 } }) {
-                byte[] b = Frame(4, 32); b[change[0]] = (byte)change[1]; StreamParser parser;
-                var blocks = Parse(Join(b, Frame(2, 7, 32)), 13, out parser);
-                Check(blocks.Count == 1 && blocks[0].FirstIndex == 32 && parser.InvalidHeaders + parser.CrcErrors + parser.TruncatedCandidates > 0, "invalid header accepted");
-            }
-        });
-        test("CH CRC, insertion and deletion recover intact next layouts", delegate {
-            byte[] a = Frame(12, 32); a[100] ^= 1;
-            foreach (byte[] bad in new[] { a, Frame(12, 32).Take(500).Concat(Frame(12, 32).Skip(501)).ToArray(), Frame(12, 32).Take(500).Concat(new byte[] { 77 }).Concat(Frame(12, 32).Skip(500)).ToArray() }) {
-                StreamParser parser; var blocks = Parse(Join(bad, Frame(1, 32, 32), Frame(32, 32, 64)), 17, out parser);
-                Check(blocks.Count == 2 && blocks[0].ChannelCount == 1 && blocks[1].ChannelCount == 32 && parser.CrcErrors > 0, "recovery lost valid frame");
-            }
-        });
-        test("CH timeout flush preserves a genuine split frame until its remaining bytes arrive", delegate {
-            var b = Frame(64, 32); var parser = new StreamParser(); var blocks = new List<CurrentBlock>();
-            parser.Feed(b, 0, 800, blocks.Add); parser.Flush(blocks.Add); Check(parser.BufferedBytes == 800 && blocks.Count == 0, "partial frame lost on timeout");
-            parser.Feed(b, 800, b.Length - 800, blocks.Add); Check(blocks.Count == 1 && parser.CrcErrors == 0, "split frame rejected");
-        });
-        test("CH max frame fits bounded parser and payload magic cannot hijack its boundary", delegate {
-            var b = Frame(64, 256); var inner = Frame(1, 7); Buffer.BlockCopy(inner, 0, b, 100, inner.Length); WireProtocol.PutU32(b, 12, WireProtocol.FrameCrc(b));
-            StreamParser parser; var blocks = Parse(b, 31, out parser);
-            Check(b.Length == WireProtocol.MaxFrameBytes && blocks.Count == 1 && blocks[0].ChannelCount == 64 && parser.CrcErrors == 0, "max frame/payload header");
-        });
-        test("CH raw storage includes high indexes and layout changes break curves without inventing gaps", delegate {
-            StreamParser parser; var blocks = Parse(Golden, 23, out parser); var sequence = new StreamSequenceTracker(20000); int previous = 0, segment = 0;
-            foreach (var block in blocks) {
-                var values = sequence.Decode(block); Check(values[0].Channels == block.ChannelCount && values[0].BreakBefore && values[0].Segment > segment, "layout segment missing");
-                segment = values[0].Segment; previous += values.Length;
-                for (int i = 0; i < values.Length; i++) for (int c = 0; c < block.ChannelCount; c++) Check(values[i].Value(c) == block.Values[i * block.ChannelCount + c], "raw sample remapped");
-                Check(float.IsNaN(values[0].Value(block.ChannelCount)), "missing CH fabricated");
-            }
-            Check(previous == 213 && sequence.MissingSamples == 0, "contiguous layout changes reported as lost samples");
-        });
-        test("CH generic CSV exports all fields, pads absent channels and retains layout identity", delegate {
-            string directory = Path.Combine(Path.GetTempPath(), "DynamicCH_" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
-            try {
-                string bin = Path.Combine(directory, "wire.bin"), csv = Path.Combine(directory, "wire.csv"); File.WriteAllBytes(bin, Golden);
-                var parser = CsvData.ConvertBin(bin, csv, 20000); var lines = File.ReadAllLines(csv); string[] first = lines[1].Split(','), last = lines[213].Split(',');
-                Check(parser.Samples == 213 && lines.Length == 214 && lines[0].Split(',').Length == 73 && lines[0].EndsWith(",CH63"), "dynamic header/rows");
-                Check(first[9] == "1000" && first[10] == "" && first[72] == "" && last[6] == "64" && last[72] == "64633.875", "dynamic CSV values");
-            } finally { Directory.Delete(directory, true); }
+        test("JustFloat max-channel decoder and sample cache sustain full-rate input", delegate {
+            var watch = Stopwatch.StartNew(); var parser = new StreamParser(); var sequence = new StreamSequenceTracker(20000);
+            var history = new CurrentHistory(); var bytes = Frame(64, 32);
+            for (int group = 0; group < 1250; group++)
+                parser.Feed(bytes, 0, bytes.Length, delegate(CurrentBlock b) { history.Add(sequence.Decode(b)); });
+            Check(parser.Samples == 40000 && parser.BufferedBytes == 0 && watch.Elapsed.TotalSeconds < 2, "cannot sustain 20k rows/s");
         });
         test("CH selected-channel decimation keeps a high-index impulse without NaN from another channel", delegate {
             var block = new CurrentBlock(2000, 12, FrameKind.Fast) { Version = 4 };
@@ -164,7 +230,7 @@ public static class DynamicChannelTests
                 Feed(view.Receiver, Frame(12, 32)); typeof(UsartView).GetMethod("UpdateTableColumns", Hidden).Invoke(view, new object[] { view.Receiver.Stats() });
                 var grid = (DataGridView)typeof(UsartView).GetField("table", Hidden).GetValue(view);
                 Check(grid.Columns.Count == 16 && grid.Columns[14].HeaderText == "CH11", "12-channel table");
-                Feed(view.Receiver, Frame(1, 32, 32)); typeof(UsartView).GetMethod("UpdateTableColumns", Hidden).Invoke(view, new object[] { view.Receiver.Stats() });
+                Feed(view.Receiver, Frame(1, 32)); typeof(UsartView).GetMethod("UpdateTableColumns", Hidden).Invoke(view, new object[] { view.Receiver.Stats() });
                 Check(grid.Columns.Count == 5 && grid.Columns[3].HeaderText == "CH0", "one-channel shrink");
             }
         });
@@ -177,15 +243,44 @@ public static class DynamicChannelTests
                 var first = scope.BindChannel(signal, null, Point.Empty);
                 scope.BindChannel(signal, first, Point.Empty);
                 Check(first.Chart.Series.Count == 1 && first.Chart.Series[0].Samples.Last().Value(11) == 11003.875f, "duplicate or remapped CH11");
-                scope.SetPaused(true); Feed(view.Receiver, Frame(1, 32, 32)); scope.RefreshData();
+                scope.SetPaused(true); Feed(view.Receiver, Frame(1, 32)); scope.RefreshData();
                 Check(scope.Browser.Count(FrameKind.Fast) == 12 && first.Chart.Series[0].Available, "pause mixed in live schema");
                 scope.SetPaused(false);
                 Check(scope.Browser.Count(FrameKind.Fast) == 1 && scope.Windows.Count == 1 && !first.Chart.Series[0].Available &&
                     scope.BeginChannelDrag(signal) == null, "missing live channel was rebound");
-                Feed(view.Receiver, Frame(12, 32, 64)); scope.RefreshData();
+                Feed(view.Receiver, Frame(12, 32)); scope.RefreshData();
                 Check(first.Chart.Series[0].Available && first.Chart.Series[0].Samples.Last().Value(11) == 11003.875f, "returning channel failed");
                 scope.ClearLayout();
                 Check(scope.Windows.Count == 0 && scope.Browser.Count(FrameKind.Fast) == 12 && view.Receiver.AllCacheSnapshot().Length == 96, "layout clear erased data");
+            }
+        });
+        test("CH refresh redraws changed numeric cells only and preserves the selected channel", delegate {
+            using (var browser = new ChannelBrowser()) {
+                browser.Size = new Size(220, 430);
+                browser.CreateControl();
+                var tree = (TreeView)browser.Controls.Find("UsartSignals", true)[0];
+                Check(tree.Handle != IntPtr.Zero, "native channel tree unavailable");
+                var sample = new CurrentSample { ChannelCount = 7, RawValues = new float[7] };
+                browser.UpdateGroup(FrameKind.Fast, 7, sample);
+                tree.SelectedNode = tree.Nodes[6];
+                var selected = tree.SelectedNode;
+                var areas = new List<Rectangle>();
+                tree.Invalidated += delegate(object sender, InvalidateEventArgs e) { areas.Add(e.InvalidRect); };
+                for (int refresh = 0; refresh < 12; refresh++) browser.UpdateGroup(FrameKind.Fast, 7, sample);
+                Check(areas.Count == 0, "unchanged or paused USART data redraws the channel list");
+
+                sample.RawValues = new[] { 0f, 0f, 0f, 0f, 0f, 0f, 1.234561f };
+                browser.UpdateGroup(FrameKind.Fast, 7, sample);
+                Rectangle row = selected.Bounds;
+                Check(areas.Count == 1 && areas[0].Top == row.Top && areas[0].Height == row.Height && areas[0].Left > row.Right,
+                    "changed sample redraws outside its numeric cell");
+
+                areas.Clear();
+                sample.RawValues = new[] { 0f, 0f, 0f, 0f, 0f, 0f, 1.234562f };
+                browser.UpdateGroup(FrameKind.Fast, 7, sample);
+                Check(areas.Count == 0 && tree.SelectedNode == selected, "equivalent text repaints or loses selection");
+                browser.UpdateGroup(FrameKind.Fast, 2, null);
+                Check(tree.Nodes.Count == 2, "channel count changes no longer update the list");
             }
         });
         test("CH flat list starts one drag from the signal label or value and ignores right-click", delegate {
@@ -195,7 +290,7 @@ public static class DynamicChannelTests
                 var tree = (TreeView)browser.Controls.Find("UsartSignals", true)[0];
                 var sent = new List<ScopeChannel>();
                 browser.DragSignal += delegate(ScopeChannel key, Control source) { Check(source == tree, "wrong drag origin"); sent.Add(key); };
-                Check(tree.Nodes.Count == 9 && tree.Nodes[0].Tag is ScopeChannel && tree.Nodes[0].Nodes.Count == 0, "PCUR group remains");
+                Check(tree.Nodes.Count == 9 && tree.Nodes[0].Tag is ScopeChannel && tree.Nodes[0].Nodes.Count == 0, "unexpected protocol group");
                 var node = tree.Nodes[8];
                 var nativeDrag = typeof(TreeView).GetMethod("OnItemDrag", Hidden);
                 nativeDrag.Invoke(tree, new object[] { new ItemDragEventArgs(MouseButtons.Right, node) });
@@ -211,38 +306,6 @@ public static class DynamicChannelTests
                     new MouseEventArgs(MouseButtons.Left, 0, valueX - SystemInformation.DragSize.Width - 2, y, 0) });
                 Check(sent.Count == 2 && sent.All(key => key.Equals(new ScopeChannel(FrameKind.Fast, 8))), "label/value resolved the wrong channel");
             }
-        });
-        test("CH scope exposes a flat PCUR catalog and preserves legacy frame data for table and recording", delegate {
-            using (var view = new UsartView()) {
-                Feed(view.Receiver, File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "layered-float32-v1.bin")));
-                var scope = view.Curves; scope.RefreshData();
-                Check(scope.Browser.Count(FrameKind.Fast) == 6 && scope.Browser.Count(FrameKind.Medium) == 0 &&
-                    scope.Browser.Count(FrameKind.Slow) == 0 && scope.BeginChannelDrag(new ScopeChannel(FrameKind.Medium, 0)) == null, "legacy groups remain in CH scope");
-                Check(view.Receiver.RecentFrame(FrameKind.Medium, 1)[0].Value(4) == 211.75f, "legacy data lost");
-                var fast = new ScopeChannel(FrameKind.Fast, 0);
-                var first = scope.BindChannel(fast, null, Point.Empty);
-                scope.BindChannel(new ScopeChannel(FrameKind.Fast, 1), first, Point.Empty);
-                scope.BindChannel(new ScopeChannel(FrameKind.Fast, 5), first, Point.Empty);
-                first.Chart.FollowTime = false; first.Chart.View.X = new PlotAxisRange(.002, .006);
-                var other = scope.BindChannel(fast, null, Point.Empty);
-                Check(other.Chart.FollowTime && other.Chart.View.X.Span == other.DefaultSeconds, "new chart lost its independent default");
-                first.RestoreDefault();
-                scope.Fit(); var lines = first.Chart.Series;
-                Check(lines.Count == 3 && other.Chart.Series.Count == 1 && lines[0].Samples.Last().Value(0) == -7.25f &&
-                    lines[1].Samples.Last().Value(1) == -6.25f && lines[2].Samples.Last().Value(5) == -2.25f, "cross-channel sample mixup");
-                Check(first.Chart.View.Y.Minimum <= -15 && first.Chart.View.Y.Maximum >= -2.25 &&
-                    other.Chart.View.Y.Maximum < 10, "auto Y fit must span all and only the plot's bindings");
-            }
-        });
-        test("CH active-layout bandwidth uses latest frame rather than an old smaller average", delegate {
-            StreamParser parser; Parse(Join(Frame(1, 32), Frame(12, 32, 32)), 31, out parser);
-            Check(parser.ExpectedBytesPerSecond(20000) == (16 + 12 * 32 * 4) * 625, "layout bandwidth lagged behind");
-        });
-        test("CH 64-channel parser has capacity above equivalent real-time throughput", delegate {
-            var frame = Frame(64, 32); var parser = new StreamParser(); var sequence = new StreamSequenceTracker(20000); var watch = Stopwatch.StartNew();
-            for (uint index = 0; index < 40000; index += 32) { WireProtocol.PutU32(frame, 4, index); WireProtocol.PutU32(frame, 12, WireProtocol.FrameCrc(frame)); parser.Feed(frame, 0, frame.Length, delegate(CurrentBlock b) { sequence.Decode(b); }); }
-            Check(parser.Samples == 40000 && parser.CrcErrors == 0 && sequence.MissingSamples == 0 && watch.Elapsed.TotalSeconds < 2, "generic parser cannot keep up");
-            Console.WriteLine("  generic64 equivalent 2s parsed in " + watch.Elapsed.TotalSeconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + "s; hardware line capacity not implied");
         });
     }
 }

@@ -15,7 +15,10 @@ namespace PhaseCurrentHost
         readonly SignalTree tree = new SignalTree();
         readonly Label countLabel = new Label();
 
-        CurrentSample? latest;
+        const int ChannelLabelLeft = 11;
+        const TextFormatFlags SignalTextFlags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+            TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+        string[] channelValues = new string[0];
         readonly Font valuesFont = new Font("Consolas", 9f);
         readonly Font groupFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
         ScopeChannel? pending;
@@ -60,19 +63,53 @@ namespace PhaseCurrentHost
         internal void UpdateGroup(FrameKind kind, int count, CurrentSample? sample)
         {
             if (kind != FrameKind.Fast) return;
-            latest = sample;
-            if (tree.Nodes.Count != count) {
-                tree.BeginUpdate();
-                try {
-                    while (tree.Nodes.Count > count) tree.Nodes.RemoveAt(tree.Nodes.Count - 1);
-                    while (tree.Nodes.Count < count) {
-                        int index = tree.Nodes.Count;
-                        tree.Nodes.Add(new TreeNode("CH" + index) { Tag = new ScopeChannel(FrameKind.Fast, index) });
-                    }
-                } finally { tree.EndUpdate(); }
-                countLabel.Text = count.ToString(CultureInfo.InvariantCulture);
+            if (tree.Nodes.Count == count)
+            {
+                UpdateSignalValues(tree, channelValues, sample, ChannelLabelLeft, true);
+                return;
             }
-            tree.Invalidate();
+
+            tree.BeginUpdate();
+            try
+            {
+                channelValues = new string[count];
+                UpdateSignalValues(null, channelValues, sample, ChannelLabelLeft, true);
+                while (tree.Nodes.Count > count) tree.Nodes.RemoveAt(tree.Nodes.Count - 1);
+                while (tree.Nodes.Count < count)
+                {
+                    int index = tree.Nodes.Count;
+                    tree.Nodes.Add(new TreeNode("CH" + index) { Tag = new ScopeChannel(FrameKind.Fast, index) });
+                }
+            }
+            finally { tree.EndUpdate(); }
+            countLabel.Text = count.ToString(CultureInfo.InvariantCulture);
+        }
+
+        void UpdateSignalValues(SignalTree signals, string[] values, CurrentSample? sample, int labelLeft, bool showNonfinite = false)
+        {
+            int channels = sample.HasValue ? sample.Value.Channels : 0;
+            for (int index = 0; index < values.Length; index++)
+            {
+                string text = null;
+                if (index < channels)
+                {
+                    float number = sample.Value.Value(index);
+                    if (showNonfinite || WireProtocol.Finite(number)) text = number.ToString("G5", CultureInfo.InvariantCulture);
+                }
+                if (values[index] == text) continue;
+                values[index] = text;
+                if (signals == null || !signals.IsHandleCreated) continue;
+                TreeNode node = signals.Nodes[index];
+                Rectangle bounds = SignalValueBounds(signals, node.Text, node.Bounds, labelLeft);
+                bounds.Intersect(signals.ClientRectangle);
+                if (bounds.Width > 0 && bounds.Height > 0) signals.Invalidate(bounds);
+            }
+        }
+
+        Rectangle SignalValueBounds(SignalTree signals, string name, Rectangle itemBounds, int labelLeft)
+        {
+            int left = labelLeft + 3 + TextRenderer.MeasureText(name, Font, Size.Empty, SignalTextFlags).Width;
+            return new Rectangle(left, itemBounds.Top, Math.Max(0, signals.ClientSize.Width - left - 5), itemBounds.Height);
         }
 
         TreeNode NodeAtRow(int y)
@@ -119,17 +156,12 @@ namespace PhaseCurrentHost
             bool selected = tree.SelectedNode == e.Node;
             Color background = selected ? Color.FromArgb(220, 235, 253) : Color.White;
             using (var brush = new SolidBrush(background)) e.Graphics.FillRectangle(brush, row);
-            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
-            TextRenderer.DrawText(e.Graphics, e.Node.Text, Font, new Rectangle(left + 2, row.Y, row.Width - 3, row.Height),
-                Color.FromArgb(44, 69, 94), flags);
+            TextRenderer.DrawText(e.Graphics, e.Node.Text, Font, new Rectangle(ChannelLabelLeft, row.Y, row.Width - 3, row.Height),
+                Color.FromArgb(44, 69, 94), SignalTextFlags);
             var key = (ScopeChannel)e.Node.Tag;
-            var sample = latest;
-            string value = sample.HasValue && key.Index < sample.Value.Channels
-                ? sample.Value.Value(key.Index).ToString("G5", CultureInfo.InvariantCulture) : "—";
-            int nameWidth = TextRenderer.MeasureText(e.Node.Text, Font).Width + 4;
-            var valueArea = new Rectangle(left + nameWidth, row.Y, Math.Max(0, row.Width - nameWidth - 5), row.Height);
-            TextRenderer.DrawText(e.Graphics, value, valuesFont, valueArea, Color.FromArgb(75, 101, 126),
-                flags | TextFormatFlags.Right | TextFormatFlags.EndEllipsis);
+            var valueArea = SignalValueBounds(tree, e.Node.Text, e.Bounds, ChannelLabelLeft);
+            TextRenderer.DrawText(e.Graphics, channelValues[key.Index] ?? "—", valuesFont, valueArea, Color.FromArgb(75, 101, 126),
+                SignalTextFlags | TextFormatFlags.Right | TextFormatFlags.EndEllipsis);
         }
 
         protected override void Dispose(bool disposing)

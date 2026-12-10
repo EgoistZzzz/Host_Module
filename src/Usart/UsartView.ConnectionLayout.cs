@@ -69,7 +69,7 @@ namespace PhaseCurrentHost
             if (arrangingConnection || captureSettingsHost == null || ConnectionBar.ClientSize.Width < 1) return;
             bool logic = SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile;
             int available = Math.Max(1, ConnectionBar.ClientSize.Width - ConnectionBar.Padding.Horizontal);
-            int primary = OccupiedWidth(source.Parent) + OccupiedWidth(connect) + OccupiedWidth(record) + 4;
+            int primary = OccupiedWidth(source.Parent) + OccupiedWidth(connect) + 4;
             int fullWidth = primary + CommonOptionsWidth + LogicOptionsWidth();
             bool collapse = logic && fullWidth > available;
             bool wrap = !logic || (collapse && primary + FieldGroupWidth(baudField) + OccupiedWidth(captureSettings) > available);

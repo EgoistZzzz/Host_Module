@@ -33,7 +33,7 @@ namespace MotorHost
         public void Clear() { first = count = 0; origin = lastReceived = 0; }
         public bool Add(double receivedSeconds, Feedback value)
         {
-            if (value == null || !value.Finite || (value.Profile.Fd ? value.Mode < 3 || value.Mode > 5 : value.Mode != -1) ||
+            if (value == null || !value.IsMotionSample ||
                 double.IsNaN(receivedSeconds) || double.IsInfinity(receivedSeconds) || receivedSeconds < 0 ||
                 (count > 0 && receivedSeconds < lastReceived)) return false;
             if (count == 0) origin = receivedSeconds;

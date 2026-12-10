@@ -45,9 +45,8 @@ namespace MotorHost
         readonly DataGridView logGrid = new DataGridView();
         readonly Label targetLabel = new Label(), feedbackPosition = new Label(), feedbackSpeed = new Label(), feedbackIq = new Label();
         readonly Label feedbackMode = new Label(), feedbackFault = new Label(), feedbackTemperature = new Label();
-        readonly Label status = new Label(), age = new Label(), counts = new Label(), remaining = new Label(), inputHint = new Label();
-        readonly Label feedbackRate = new Label();
-        readonly Label recentReference = new Label(), positionError = new Label(), referenceStatus = new Label();
+        readonly Label status = new Label(), counts = new Label(), inputHint = new Label();
+        readonly Label positionError = new Label(), referenceStatus = new Label();
         MotionCommand lastSubmitted, lastSentMotion;
         bool awaitingReferenceSend;
         readonly Button connect = new MotorHost.UiButton(), refresh = new MotorHost.UiButton(), start = new MotorHost.UiButton(), apply = new MotorHost.UiButton(), stop = new MotorHost.UiButton();
@@ -142,7 +141,7 @@ namespace MotorHost
             float speed = mode == MotionMode.Position ? ReadFloat(speedLimit, "速度上限") : 1;
             float current = mode == MotionMode.Speed || mode == MotionMode.Position ? ReadFloat(currentLimit, "电流参考限幅") : 1;
             bool mixed = mode == MotionMode.Hybrid;
-            float mixedSpeed = mixed ? ReadFloat(hybridSpeed, "目标速度") : 0;
+            float mixedSpeed = mixed ? ReadFloat(hybridSpeed, "速度参考") : 0;
             float maxSpeed = ReadSoftwareLimit(softwareSpeed, profile.MaxSpeed, "软件限速");
             float maxCurrent = ReadSoftwareLimit(softwareCurrent, profile.MaxCurrent, "软件限流");
             if ((mode == MotionMode.Speed && Math.Abs(reference) > maxSpeed) ||
@@ -162,7 +161,7 @@ namespace MotorHost
             targetLabel.Text = modes.SelectedIndex == 0 ? "输出轴转速 (rpm)" : modes.SelectedIndex == 2 ? "目标 Iq 电流 (A)" : "输出轴角度 (°)";
             MotorProfile profile = SelectedProtocol;
             inputHint.Text = modes.SelectedIndex == 3
-                ? (profile.Fd ? "KP/KD 步进 0.1，前馈为有符号整数。" : "位置和转速会换算为 rad 与 rad/s，前馈单位 Nm。")
+                ? (profile.Fd ? "混合输出由位置误差、速度误差和前馈共同决定。KP/KD 步进 0.1，前馈为整数。" : "位置和转速会换算为 rad 与 rad/s，前馈单位 Nm。")
                 : modes.SelectedIndex == 1 ? "角度相对零点，范围 ±" + profile.MaxPosition.ToString(CultureInfo.InvariantCulture) + "°。"
                 : modes.SelectedIndex == 2 ? "Iq 目标受软件限流约束。" : "转速和 Iq 上限可在 CAN 设置调整。";
             if (!profile.Fd) inputHint.Text += "\r\n5 ms 发送一次；停发后禁能状态未知。";
@@ -230,11 +229,9 @@ namespace MotorHost
         {
             ShowFeedbackReferences();
             if (lastSentMotion == null || lastSentMotion.JointId != (int)jointId.Value)
-            { recentReference.Text = positionError.Text = "—"; return; }
-            recentReference.Text = lastSentMotion.TargetText;
-            recentReference.ForeColor = state == SessionState.Running ? UiTheme.Accent : UiTheme.Muted;
-            help.SetToolTip(recentReference, "最近成功写入传输层的控制帧：" + lastSentMotion.ReferenceText + "。这是发送记录，不是设备目标读回。");
-            if (lastSentMotion.Mode == MotionMode.Position && lastFeedback != null && (lastFeedback.Mode == 3 || !lastFeedback.Profile.Fd) && lastFeedback.Finite)
+            { positionError.Text = "—"; return; }
+            if ((lastSentMotion.Mode == MotionMode.Position || lastSentMotion.Mode == MotionMode.Hybrid) && lastFeedback != null &&
+                (lastFeedback.Mode == lastSentMotion.FirmwareMode || !lastFeedback.Profile.Fd) && lastFeedback.Finite)
             {
                 positionError.Text = feedbackAge < 500 ? ((double)lastSentMotion.Target - lastFeedback.Position).ToString("0.###", CultureInfo.InvariantCulture) + " °" : "反馈已过期";
                 help.SetToolTip(positionError, "最近发送的位置目标 − 输出轴累计角度反馈。");
@@ -260,7 +257,7 @@ namespace MotorHost
             feedbackIq.Text = (lastFeedback == null ? "—" : lastFeedback.Iq.ToString("0.00", CultureInfo.InvariantCulture)) + " / " + current;
             string source = state == SessionState.Running ? "斜杠右侧为最近成功发送的" : "当前未运行；斜杠右侧保留最近成功发送的";
             help.SetToolTip(feedbackPosition, feedbackPosition.Text + " °\r\n左侧为反馈；" + source + "位置目标，无对应目标时为 —。不是设备内部目标读回。");
-            help.SetToolTip(feedbackSpeed, feedbackSpeed.Text + " rpm\r\n左侧为反馈；" + source + "速度目标，位置模式的 ± 数值为轴速度上限，无对应目标时为 —。");
+            help.SetToolTip(feedbackSpeed, feedbackSpeed.Text + " rpm\r\n左侧为反馈；" + source + "速度参考，位置模式的 ± 数值为轴速度上限，无对应参考时为 —。");
             help.SetToolTip(feedbackIq, feedbackIq.Text + " A\r\n左侧为反馈；" + source + "Iq 目标，速度/位置模式的 ± 数值为 Iq 参考限幅。");
         }
         void ClearFeedback(bool clearCurves = true)
@@ -268,7 +265,7 @@ namespace MotorHost
             if (clearCurves) { curves.Clear(); sentReferences.Clear(); canFeedback.Clear(); }
             lastFeedback = null; feedbackAge = double.PositiveInfinity;
             lastSentMotion = lastSubmitted = null; awaitingReferenceSend = false;
-            recentReference.Text = positionError.Text = "—";
+            positionError.Text = "—";
             foreach (Label label in new Label[] { feedbackMode, feedbackFault, feedbackTemperature }) label.Text = "—";
             ShowFeedbackReferences();
         }
@@ -286,11 +283,18 @@ namespace MotorHost
         void StartClick()
         {
             try { MotionCommand command = ReadCommand(); lastSubmitted = command; start.Enabled = false; worker.Start(command); }
+            catch (CiH408GainPrecisionException) { UpdatePreview(); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "参数检查", MessageBoxButtons.OK, MessageBoxIcon.Information); }
         }
         void ApplyClick(bool fromKeyboard = false)
         {
             try { SubmitReference(ReadCommand()); }
+            catch (CiH408GainPrecisionException ex)
+            {
+                UpdatePreview();
+                ReferenceStatus("增益未应用，继续发送上次参考");
+                AddLog("新目标未应用：" + ex.Message);
+            }
             catch (Exception ex)
             {
                 if (fromKeyboard) { ReferenceStatus("参数无效，请检查输入"); AddLog("新目标未应用：" + ex.Message); }
@@ -429,11 +433,6 @@ namespace MotorHost
                 {
                     counts.Text = "TX " + item.Tx + "    RX " + item.Rx;
                     feedbackAge = lastFeedback == null ? double.PositiveInfinity : item.FeedbackAge;
-                    age.Text = double.IsInfinity(feedbackAge) ? "等待数据" : feedbackAge < 500 ? Math.Round(feedbackAge) + " ms 前" : "已过期 " + (feedbackAge / 1000).ToString("0.0") + " s";
-                    age.ForeColor = feedbackAge < 500 ? UiTheme.Success : UiTheme.Muted;
-                    remaining.Text = state == SessionState.Running ? (item.Remaining < 0 ? "持续运行" : item.Remaining.ToString("0.0") + " s") : "—";
-                    feedbackRate.Text = state == SessionState.Running ? (item.Frequency == 0 ? "统计中" : item.Frequency.ToString("0.0") + " / " + item.TargetFrequency + " Hz") : "—";
-                    help.SetToolTip(feedbackRate, "实际写入传输层的控制帧频率 / 目标频率；按约 1 秒统计，不是总线示波器测量值。");
                     foreach (Label value in new Label[] { feedbackPosition, feedbackSpeed, feedbackIq }) value.ForeColor = feedbackAge < 500 ? UiTheme.Accent : UiTheme.Muted;
                     UpdateControls();
                     ShowSentReference();
@@ -584,7 +583,7 @@ namespace MotorHost
             if (!curves.AllPlotsVisible) throw new Exception("曲线未全部同屏显示或存在滚动条");
             CheckPreviewLayoutForSmoke(false);
         }
-        void CheckPreviewLayoutForSmoke(bool requireOnScreen)
+        void CheckPreviewLayoutForSmoke(bool requireReachable)
         {
             if (!previewExpanded) SetPreviewExpanded(true);
             ResizeLeftPanels();
@@ -598,13 +597,20 @@ namespace MotorHost
             int buttonPreferredHeight = copy.GetPreferredSize(new Size(copy.Width, 0)).Height;
             if (copy.Height < buttonPreferredHeight || preview.Bounds.Bottom + preview.Margin.Bottom > copy.Bounds.Top - copy.Margin.Top)
                 throw new Exception("复制按钮文字高度不足或与预览重叠：actual=" + copy.Height + "; preferred=" + buttonPreferredHeight);
-            if (requireOnScreen)
+            if (requireReachable)
             {
-                Rectangle area = workspace.Panel1.RectangleToScreen(workspace.Panel1.ClientRectangle);
+                var panel = workspace.Panel1;
+                Point originalScroll = panel.AutoScrollPosition;
                 Control card = preview.Parent.Parent;
-                if (!area.Contains(card.RectangleToScreen(card.ClientRectangle)))
-                    throw new Exception("两栏未完整同屏显示：mode=" + modes.SelectedIndex + "; window=" + ClientSize +
-                        "; top=" + leftContent.RowStyles[0].Height + "; total=" + leftContent.Height + "; available=" + area);
+                Rectangle area = panel.RectangleToScreen(panel.ClientRectangle);
+                panel.ScrollControlIntoView(card);
+                try
+                {
+                    if (!area.Contains(card.RectangleToScreen(card.ClientRectangle)))
+                        throw new Exception("无法滚动到完整发送预览：mode=" + modes.SelectedIndex + "; window=" + ClientSize +
+                            "; preview=" + card.Bounds + "; available=" + area);
+                }
+                finally { panel.AutoScrollPosition = new Point(-originalScroll.X, -originalScroll.Y); }
             }
             if (tabs.SelectedIndex == 0)
             {

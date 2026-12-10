@@ -7,7 +7,16 @@ using System.Threading;
 
 namespace PhaseCurrentHost
 {
-    public sealed class RawRecorder : IDisposable
+    internal interface IUsartRecorder : IDisposable
+    {
+        string PathName { get; }
+        string Error { get; }
+        long Written { get; }
+        long Dropped { get; }
+        void Finish(string statistics);
+    }
+
+    public sealed class RawRecorder : IUsartRecorder
     {
         readonly BlockingCollection<byte[]> queue;
         readonly FileStream stream;
@@ -65,7 +74,13 @@ namespace PhaseCurrentHost
             byte[] pending; while (queue.TryTake(out pending)) Interlocked.Add(ref dropped, pending.Length);
             string text = "recording_in_progress=false\r\nstarted=" + started.ToString("o") + "\r\nended=" + DateTime.Now.ToString("o") + "\r\n" + description +
                 "\r\nwritten_bytes=" + Written.ToString(CultureInfo.InvariantCulture) + "\r\ndropped_recording_bytes=" + Dropped + "\r\nrecording_error=" + (Error ?? "none") + "\r\n" + statistics;
-            try { File.WriteAllText(PathName + ".meta.txt", text, new UTF8Encoding(true)); }
+            string metadata = PathName + ".meta.txt";
+            string pendingMetadata = metadata + ".partial";
+            try
+            {
+                File.WriteAllText(pendingMetadata, text, new UTF8Encoding(true));
+                File.Replace(pendingMetadata, metadata, null);
+            }
             catch (Exception ex) { Error = "元数据保存失败：" + ex.Message; }
         }
         public void Dispose() { if (!queue.IsAddingCompleted) Finish(""); queue.Dispose(); }

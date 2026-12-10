@@ -3,7 +3,7 @@ using System;
 namespace PhaseCurrentHost
 {
     // A single bit plane: sample n is bit (n & 7) of byte (n >> 3), as in DSView.
-    // State survives USB/.dsl boundaries. Only UART bytes go to the existing PCUR parser.
+    // State survives USB/.dsl boundaries. Only UART bytes go to the JustFloat parser.
     public sealed class LogicUartDecoder
     {
         readonly double samplesPerBit;

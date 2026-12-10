@@ -35,8 +35,8 @@ namespace MotorHost
             else if (data[0] == 0x11 && data.Length == 16)
             {
                 fields.Add(new PreviewField(1, 1, "力位混合"));
-                fields.Add(new PreviewField(2, 2, "KP ×10"));
-                fields.Add(new PreviewField(4, 2, "KD ×10"));
+                fields.Add(new PreviewField(2, 2, "KP " + Number(((data[1] << 8) | data[2]) / (float)MotionCommand.CiH408GainScale)));
+                fields.Add(new PreviewField(4, 2, "KD " + Number(((data[3] << 8) | data[4]) / (float)MotionCommand.CiH408GainScale)));
                 fields.Add(new PreviewField(6, 4, "角度 " + Number(Protocol.ReadFloat(data, 5)) + " °"));
                 fields.Add(new PreviewField(10, 4, "速度 " + Number(Protocol.ReadFloat(data, 9)) + " rpm"));
                 fields.Add(new PreviewField(14, 2, "有符号前馈"));

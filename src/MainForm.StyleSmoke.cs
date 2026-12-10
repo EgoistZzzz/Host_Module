@@ -69,6 +69,14 @@ namespace MotorHost
             ModuleCheck(usart.ConnectionBar.Controls.Find("UsartConnect", true).Length == 1 &&
                 ScopeControl<Button>(usart.ConnectionBar, "UsartConnect").Text == "连接", "USART 未使用单一连接按钮");
             VerifyIdInputStyleForSmoke(output);
+            monitorTabs.SelectedIndex = 0;
+            curves.SetExpanded(true);
+            ModuleCheck(workspace.Panel1Collapsed && globalStop.Visible, "放大绘图区未收起左栏或遮挡了停止按钮");
+            monitorTabs.SelectedIndex = 2;
+            ModuleCheck(!workspace.Panel1Collapsed && feedbackCard.Visible, "切至 USART 后未恢复反馈卡");
+            monitorTabs.SelectedIndex = 0;
+            curves.SetExpanded(false);
+            ModuleCheck(!workspace.Panel1Collapsed && feedbackCard.Visible, "还原绘图区后未恢复反馈卡");
             foreach (int width in new[] { 1440, 1280, 1100 }) {
                 ClientSize = new Size(width, width == 1440 ? 960 : width == 1280 ? 800 : 720);
                 foreach (int mode in new[] { 0, 1, 2, 3 }) {
@@ -77,10 +85,16 @@ namespace MotorHost
                     ModuleCheck(Math.Abs(motionGrid.RowStyles[0].Height - 30 * DeviceDpi / 96f) < .5 &&
                         Math.Abs(motionGrid.RowStyles[12].Height - 34 * DeviceDpi / 96f) < .5, "控制区仍有过度拉伸的行距");
                     CheckLeftMiddleInputs(this);
+                    ModuleCheck(feedbackCard.Parent == leftContent && feedbackCard.Top >= tabs.Bottom &&
+                        feedbackCard.Bottom <= preview.Parent.Parent.Top && monitorTabs.Parent == workspace.Panel2 &&
+                        monitorTabs.Top == 0, "实时反馈未位于最左栏控制参数和发送预览之间");
                     if (workspace.Panel1.VerticalScroll.Visible) {
                         workspace.Panel1.AutoScrollPosition = new Point(0, leftContent.Height);
                         Rectangle area = workspace.Panel1.RectangleToScreen(workspace.Panel1.ClientRectangle);
                         ModuleCheck(area.Contains(copy.RectangleToScreen(copy.ClientRectangle)), "窄侧栏无法滚动到完整预览/复制按钮");
+                        workspace.Panel1.ScrollControlIntoView(feedbackCard);
+                        ModuleCheck(area.Contains(feedbackIq.RectangleToScreen(feedbackIq.ClientRectangle)) &&
+                            area.Contains(feedbackFault.RectangleToScreen(feedbackFault.ClientRectangle)), "窄侧栏无法滚动到反馈数值和故障");
                         workspace.Panel1.AutoScrollPosition = Point.Empty;
                     }
                     SaveScreenshot(Path.Combine(output, "sidebar-" + mode + "-" + width + ".png"));
@@ -212,7 +226,7 @@ namespace MotorHost
             }
             File.WriteAllText(Path.Combine(output, "field-layout.txt"), report.ToString());
             File.WriteAllText(Path.Combine(output, "style-ui-smoke.txt"),
-                "PASS: aligned CAN/USART source, COM, refresh and connect columns; motor selector spans both rows at the left; matching toolbar button sizes; simulation last in both source menus; disconnected USART lamp gray; compact original control row proportions; left-aligned, vertically centered choices and editable fields; numeric editor and separate arrows; square corners; default minimum sidebar; preview fills remaining height and remains reachable with vertical scrolling; manual widening retained; all 5 USART sources at 1440/1280/1100; COM123, 15000000 baud, 1000000 groups/s and D15 fit; editor/model synchronization; no sibling overlap or text clipping. No physical port opened.");
+                "PASS: aligned CAN/USART source, COM, refresh and connect columns; motor selector spans both rows at the left; matching toolbar button sizes; simulation last in both source menus; disconnected USART lamp gray; compact original control row proportions; left-aligned, vertically centered choices and editable fields; numeric editor and separate arrows; square corners; default minimum sidebar; preview and compact feedback share the left sidebar, visible with vertical scrolling; manual widening retained; all 5 USART sources at 1440/1280/1100; COM123, 15000000 baud, 1000000 groups/s and D15 fit; editor/model synchronization; no sibling overlap or text clipping. No physical port opened.");
         }
     }
 }

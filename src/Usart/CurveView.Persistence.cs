@@ -81,7 +81,7 @@ namespace PhaseCurrentHost
                     w.TitleBar.Text = s.Text(k + "title", w.TitleBar.Text);
                     Canvas.Place(w, new Rectangle(s.Int(k + "left", 8, 0, 32000), s.Int(k + "top", 8, 0, 32000),
                         s.Int(k + "width", 500, 1, 16000), s.Int(k + "height", 300, 1, 16000)));
-                    w.DefaultSeconds = s.Number(k + "seconds", .5, .00005, CurrentHistory.RetentionSeconds);
+                    w.DefaultSeconds = s.Number(k + "seconds", .5, .00005, CurrentHistory.MaximumRetentionSeconds);
                     w.Chart.Stacked = s.Bool(k + "stacked", false); w.Chart.FollowTime = s.Bool(k + "follow", true);
                     w.Chart.View.X = ReadRange(s, k + "x", w.Chart.View.X);
                     w.Chart.View.Y = ReadRange(s, k + "y", w.Chart.View.Y);

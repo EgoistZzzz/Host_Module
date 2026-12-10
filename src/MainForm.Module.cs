@@ -11,27 +11,6 @@ namespace MotorHost
     {
         bool canCurvesExpanded, moduleCloseReady;
 
-        void UpdateMonitorLayout(TableLayoutPanel right, bool expanded)
-        {
-            int dpi = DeviceDpi;
-            bool showFeedback = !expanded && workspace.Height >= DisplayLayout.Pixels(225, dpi);
-            bool details = workspace.Height >= DisplayLayout.Pixels(385, dpi);
-            float height = showFeedback ? DisplayLayout.Pixels(details ? 154 : 94, dpi) : 0;
-            if (right.RowStyles[0].Height == height) return;
-            right.SuspendLayout();
-            feedbackTable.SuspendLayout();
-            try {
-                right.GetControlFromPosition(0, 0).Visible = showFeedback;
-                for (int row = 1; row < feedbackTable.RowCount; row++)
-                {
-                    feedbackTable.RowStyles[row].Height = details ? DisplayLayout.Pixels(22, dpi) : 0;
-                    for (int col = 0; col < feedbackTable.ColumnCount; col++)
-                        feedbackTable.GetControlFromPosition(col, row).Visible = details;
-                }
-                right.RowStyles[0].Height = height;
-            } finally { feedbackTable.ResumeLayout(); right.ResumeLayout(); }
-        }
-
         async void CloseModule(object sender, FormClosingEventArgs e)
         {
             if (moduleCloseReady) return;
@@ -150,10 +129,10 @@ namespace MotorHost
         {
             usart.ShowCurveTab();
             usart.Curves.ClearLayout();
-            usart.StartReplayFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tests", "data", "dynamic-channels-float32.bin"));
+            usart.StartReplayFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tests", "data", "justfloat-dynamic-channels.bin"));
             await WaitFor(delegate { return !usart.Receiver.Stats().Running; }, "动态通道文件回放未结束");
             await Task.Delay(300); usart.TickUi(); var view = usart.Curves;
-            ModuleCheck(usart.Receiver.Stats().Blocks == 9 && usart.Receiver.Stats().Samples == 213 && view.Browser.Count(FrameKind.Fast) == 64 &&
+            ModuleCheck(usart.Receiver.Stats().Blocks == 213 && usart.Receiver.Stats().Samples == 213 && view.Browser.Count(FrameKind.Fast) == 64 &&
                 view.Windows.Count == 0, "动态通道计数或初始布局错误");
             DropForSmoke(63, view.Canvas, new Point(10, 10));
             var first = view.Windows[0]; DropForSmoke(0, first.Chart, new Point(100, 50));
@@ -169,8 +148,8 @@ namespace MotorHost
             SaveScreenshot(Path.Combine(output, "channels-table-high.png"));
             using (var writer = new StreamWriter(Path.Combine(output, "channels-cache.csv"))) CsvData.WriteSnapshot(writer, usart.Receiver.AllCacheSnapshot());
             await Task.Run(delegate { usart.Receiver.Stop(); });
-            byte[] golden = File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tests", "data", "dynamic-channels-float32.bin"));
-            int length = 16 + (golden[8] | golden[9] << 8) * golden[11] * 4;
+            byte[] golden = File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tests", "data", "justfloat-dynamic-channels.bin"));
+            int length = 8;
             byte[] single = new byte[length]; Buffer.BlockCopy(golden, 0, single, 0, length);
             string singlePath = Path.Combine(output, "single-channel.bin"); File.WriteAllBytes(singlePath, single);
             usart.StartReplayFile(singlePath); await WaitFor(delegate { return !usart.Receiver.Stats().Running; }, "单通道回放未结束");
@@ -203,7 +182,7 @@ namespace MotorHost
             double rate = (usart.Receiver.Stats().Samples - samples) / watch.Elapsed.TotalSeconds;
             ModuleCheck(rate > 18000 && rate < 22000, "USART 模拟吞吐异常：" + rate);
             ModuleCheck(state == SessionState.Running && StatusCount > canSamples, "USART 页面影响 CAN 周期发送");
-            ModuleCheck(usart.Receiver.Stats().FastChannels == 9 && usart.Receiver.Stats().ProtocolVersion == WireProtocol.NoWireVersion, "当前无版本九通道协议未收到");
+            ModuleCheck(usart.Receiver.Stats().FastChannels == 9, "未收到九通道 JustFloat");
             await VerifyDragLayout(output);
             usart.Curves.SaveImage(Path.Combine(output, "usart-curves.png"));
 
@@ -266,9 +245,9 @@ namespace MotorHost
             SelectForSmoke(canProtocols, 0);
             await Task.Run(delegate { usart.Receiver.StopRecording(); });
             var stats = usart.Receiver.Stats();
-            ModuleCheck(stats.RecordWritten > 0 && stats.RecordDropped == 0 && stats.CrcErrors == 0 && stats.Missing == 0, "USART 录波错误或模拟缺口");
+            ModuleCheck(stats.RecordWritten > 0 && stats.RecordDropped == 0 && stats.InvalidPayloads == 0 && stats.Missing == 0, "USART 录波错误或模拟缺口");
             var converted = await Task.Run(delegate { return CsvData.ConvertBin(bin, Path.Combine(output, "usart-simulated.csv"), WireProtocol.DefaultSampleRate); });
-            ModuleCheck(converted.ValidBytes == new FileInfo(bin).Length && converted.CrcErrors == 0, "USART BIN/CSV 转换不一致");
+            ModuleCheck(converted.ValidBytes == new FileInfo(bin).Length && converted.InvalidPayloads == 0, "USART BIN/CSV 转换不一致");
             usart.SaveVerificationReport(Path.Combine(output, "usart-verification.txt"));
 
             // Disconnect USART while CAN keeps running, then replay the deterministic DSL fixture.
@@ -278,9 +257,9 @@ namespace MotorHost
             await Task.Run(delegate { usart.Receiver.Stop(); });
             canSamples = StatusCount; await Task.Delay(200);
             ModuleCheck(state == SessionState.Running && StatusCount > canSamples && !usart.Receiver.Stats().Running, "USART 断开影响 CAN");
-            usart.StartDslogicFileTest(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tests", "data", "dslogic-pcur-10m-d0.dsl"));
-            await WaitFor(delegate { return usart.Receiver.Stats().Blocks == 125 || usart.Receiver.Stats().Error != null; }, "DSL 文件解码超时");
-            ModuleCheck(usart.Receiver.Stats().Error == null && usart.Receiver.Stats().Samples == 4000 && usart.Receiver.Stats().CrcErrors == 0,
+            usart.StartDslogicFileTest(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tests", "data", "dslogic-justfloat-10m-d0.dsl"));
+            await WaitFor(delegate { return usart.Receiver.Stats().Blocks == 4000 || usart.Receiver.Stats().Error != null; }, "DSL 文件解码超时");
+            ModuleCheck(usart.Receiver.Stats().Error == null && usart.Receiver.Stats().Samples == 4000 && usart.Receiver.Stats().InvalidPayloads == 0,
                 "合成 DSL 解码结果异常");
             await Task.Run(delegate { usart.Receiver.Stop(); });
             await Task.Delay(300); usart.TickUi(); usart.Curves.Fit();
@@ -296,18 +275,132 @@ namespace MotorHost
             await VerifyDynamicChannelsUi(output);
             await VerifyConnectionStyles(output);
             await VerifyUsartConnectionToggle(output);
+            await VerifyStagedCaptures(output);
+            await VerifyCacheDurationUi(output);
 
             // Closing the outer window also drains an active USART recording.
             usart.StartDemo(); await Task.Delay(180);
-            string closingBin = Path.Combine(output, "close-flush.bin");
-            usart.Receiver.StartRecording(closingBin); await Task.Delay(180);
+            string closingCsv = Path.Combine(output, "close-flush.csv");
+            usart.Receiver.StartRecording(closingCsv); await Task.Delay(180);
             await usart.ShutdownAsync();
             ModuleCheck(!usart.Receiver.Stats().Running && !usart.Receiver.Stats().Recording &&
-                usart.Receiver.Stats().RecordWritten > 0 && usart.Receiver.Stats().RecordDropped == 0, "关闭未完成 USART 录波");
+                usart.Receiver.Stats().RecordWritten > 0 && usart.Receiver.Stats().RecordDropped == 0 &&
+                StagedUsartCapture.IsCompleteRecording(closingCsv), "关闭未完成 USART CSV 录波");
             File.WriteAllText(Path.Combine(output, "module-ui-smoke.txt"),
-                "PASS: concurrent CAN and current PCUR 15-byte no-version 32/9 simulation; 12M/20k defaults; throughput=" + rate.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) +
+                "PASS: concurrent CAN and JustFloat nine-channel simulation; 12M/20k defaults; throughput=" + rate.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) +
                 " samples/s; independent page switches, pause/acquisition/recording, zoom/pan, CAN Enter update, stop/disconnect/profile isolation; " +
-                "global connection rows at default/1280/1100; blank detected-channel canvas; drag to create, overlay, duplicate, share, move, resize, remove and clear while recording; dynamic 1..64 channels; table/CSV; BIN recording; synthetic DSL 125 frames/4000 samples; shutdown flush. No physical serial port or USB device opened.");
+                "global connection rows at default/1280/1100; blank detected-channel canvas; drag to create, overlay, duplicate, share, move, resize, remove and clear while recording; dynamic 1..64 channels; table/CSV; BIN recording; synthetic DSL 4000 one-sample frames; shutdown flush. No physical serial port or USB device opened.");
+        }
+
+        async Task VerifyStagedCaptures(string output)
+        {
+            monitorTabs.SelectedIndex = 2;
+            usart.ShowCurveTab();
+            usart.StartDemo();
+            await WaitFor(delegate { return usart.Receiver.Stats().Cached > 50; }, "暂存测试未收到模拟数据");
+            var list = ScopeControl<ListBox>(usart, "StagedUsartCaptures");
+            int original = list.Items.Count;
+            ScopeControl<Button>(usart.Curves, "UsartStageCache").PerformClick();
+            await WaitFor(delegate { return list.Items.Count > original && list.Visible; }, "缓存未加入暂存列表");
+            string fileName = list.SelectedItem.ToString();
+            ModuleCheck(fileName.EndsWith(".csv"), "缓存快照未以 CSV 暂存");
+
+            var pages = ScopeControl<TabControl>(usart, "UsartContentTabs");
+            Rectangle header = pages.GetTabRect(0);
+            Point point = pages.PointToScreen(new Point(header.Left + header.Width / 2, header.Top + header.Height / 2));
+            var data = new DataObject();
+            data.SetData(UsartView.CaptureDragFormat, false, Path.Combine(usart.ResultDirectory, "staged", fileName));
+            typeof(Control).GetMethod("OnDragDrop", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(pages, new object[] { new DragEventArgs(data, 0, point.X, point.Y, DragDropEffects.Copy, DragDropEffects.Copy) });
+            await WaitFor(delegate { return Array.Exists(OwnedForms, f => f.Text.StartsWith("暂存预览")); }, "拖放没有打开独立预览");
+            var previewForm = Array.Find(OwnedForms, f => f.Text.StartsWith("暂存预览"));
+            var previewScope = (CurveView)previewForm.Controls[0];
+            await WaitFor(delegate { return previewScope.Windows.Count > 0; }, "缓存预览没有曲线");
+            long before = usart.Receiver.Stats().Samples;
+            await Task.Delay(150);
+            ModuleCheck(usart.Receiver.Stats().Running && usart.Receiver.Stats().Samples > before, "独立预览中断实时采集");
+            previewForm.Close();
+
+            usart.ShowCurveTab();
+            var button = ScopeControl<Button>(usart.Curves, "UsartRecord");
+            var snapshot = ScopeControl<Button>(usart.Curves, "UsartStageCache");
+            ModuleCheck(button.Parent == snapshot.Parent && button.TabIndex == snapshot.TabIndex + 1 &&
+                usart.ConnectionBar.Controls.Find("UsartRecord", true).Length == 0, "录波按钮未移动到暂存缓存右侧");
+            var pause = ScopeControl<Button>(usart.Curves, "UsartPause");
+            var totalTime = ScopeControl<Label>(usart.Curves, "UsartTotalTime");
+            var segmentTime = ScopeControl<Label>(usart.Curves, "UsartSegmentTime");
+            var recordingTime = ScopeControl<Label>(usart.Curves, "UsartRecordingTime");
+            var cacheLimit = ScopeControl<Label>(usart.Curves, "UsartCacheLimit");
+            const string zeroSegment = "本段接收 00:00:00.0";
+            if (usart.Curves.Paused) pause.PerformClick();
+            await WaitFor(delegate { return cacheLimit.Text == "缓存上限 44.44 秒" && segmentTime.Text != zeroSegment; },
+                "九通道缓存上限或本段接收时间未更新");
+            button.PerformClick();
+            await WaitFor(delegate {
+                var stats = usart.Receiver.Stats();
+                return stats.Recording && stats.RecordWritten > 0 && recordingTime.Text.StartsWith("录波中 ") && stats.RecordingSeconds > .2;
+            }, "未开始暂存录波或录波计时");
+            string totalBeforePause = totalTime.Text, recordingBeforePause = recordingTime.Text;
+            pause.PerformClick();
+            string pausedTiming = segmentTime.Text;
+            ModuleCheck(pausedTiming != zeroSegment && usart.Curves.Paused, "暂停未保留本段接收时长");
+            await WaitFor(delegate { return totalTime.Text != totalBeforePause && recordingTime.Text != recordingBeforePause; },
+                "暂停中接收总时长或录波时长停止");
+            ModuleCheck(segmentTime.Text == pausedTiming, "暂停中本段接收计时发生变化");
+            pause.PerformClick();
+            ModuleCheck(segmentTime.Text == zeroSegment, "继续显示未将本段接收时长归零");
+            await WaitFor(delegate { return !usart.Curves.Paused && segmentTime.Text != zeroSegment; }, "继续显示后本段接收计时未重启");
+            SaveScreenshot(Path.Combine(output, "usart-acquisition-timing.png"));
+
+            button.PerformClick();
+            await WaitFor(delegate { return list.Items.Count == original + 2 && !usart.Receiver.Stats().Recording &&
+                recordingTime.Text.StartsWith("录波时长 "); }, "已完成录波未加入暂存或录波时长未冻结");
+            string stoppedTiming = recordingTime.Text;
+            await Task.Delay(350);
+            ModuleCheck(stoppedTiming == recordingTime.Text && usart.Receiver.Stats().RecordingSeconds > .2, "结束录波后时长丢失或继续累加");
+            usart.ShowRecordingTab();
+            string recorded = list.SelectedItem.ToString();
+            ModuleCheck(recorded.StartsWith("录波_") && recorded.EndsWith(".csv"), "录波未直接暂存为 CSV");
+            string csv = Path.Combine(usart.ResultDirectory, "staged", recorded);
+            await Task.Run(delegate {
+                CaptureConversion.ConvertCsv(csv, Path.Combine(output, "usart-recorded.mat"), WireProtocol.DefaultSampleRate);
+                CaptureConversion.ConvertCsv(csv, Path.Combine(output, "usart-recorded.bin"), WireProtocol.DefaultSampleRate);
+            });
+            var delete = ScopeControl<Button>(usart, "DeleteStagedUsartCapture");
+            ModuleCheck(delete.Visible && delete.Enabled, "选中暂存文件后无法删除");
+            SaveScreenshot(Path.Combine(output, "staged-captures.png"));
+            long beforeDelete = usart.Receiver.Stats().Samples;
+            await usart.DeleteStagedCapture(csv);
+            ModuleCheck(list.Items.Count == original + 1 && !File.Exists(csv) && !File.Exists(csv + ".meta.txt") &&
+                File.Exists(Path.Combine(usart.ResultDirectory, "staged", fileName)), "删除暂存未更新列表或影响其他文件");
+            await WaitFor(delegate { return usart.Receiver.Stats().Samples > beforeDelete; }, "删除暂存后采集中断");
+            await Task.Run(delegate { usart.Receiver.Stop(); });
+            File.WriteAllText(Path.Combine(output, "staged-captures.txt"),
+                "PASS: snapshot toolbar to staging, drag to the scope tab, independent preview during live acquisition, recording on scope toolbar, independent total/segment/recording counters, cache limit, staged CSV, MAT/BIN conversion and deletion during acquisition.");
+        }
+
+        async Task VerifyCacheDurationUi(string output)
+        {
+            usart.ShowRecordingTab();
+            var setting = ScopeControl<NumericUpDown>(usart, "UsartCacheSeconds");
+            var editor = ScopeControl<TextBox>(usart, "UsartCacheSecondsEditor");
+            await WaitFor(delegate { return editor.Enabled && editor.Visible; }, "断开后无法设置 USART 缓存时长");
+            ModuleCheck(setting.Value == 60 && setting.Minimum == 1 && setting.Maximum == 600, "USART 缓存设置范围错误");
+            editor.Text = "120";
+            ModuleCheck(setting.Value == 120, "缓存输入未应用");
+            SaveScreenshot(Path.Combine(output, "usart-cache-duration.png"));
+
+            usart.ShowCurveTab();
+            usart.StartDemo();
+            var limit = ScopeControl<Label>(usart.Curves, "UsartCacheLimit");
+            await WaitFor(delegate { return usart.Receiver.Stats().CacheSeconds == 120 && !setting.Enabled &&
+                usart.Receiver.Stats().FastChannels == 9 && limit.Text == "缓存上限 120 秒"; }, "重连未应用扩展缓存或估算未更新");
+            await Task.Run(delegate { usart.Receiver.Stop(); });
+            usart.ShowRecordingTab();
+            await WaitFor(delegate { return editor.Enabled; }, "断开后缓存输入仍锁定");
+            setting.Value = 60;
+            File.WriteAllText(Path.Combine(output, "usart-cache-duration.txt"),
+                "PASS: editable 1 to 600 second target, applied on next acquisition, locked while connected, curve shows the extended 120 second cap at 20,000 groups/s and 9 channels.");
         }
 
         async Task VerifyUsartConnectionToggle(string output)

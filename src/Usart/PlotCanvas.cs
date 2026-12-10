@@ -136,7 +136,7 @@ namespace PhaseCurrentHost
         }
         internal void ApplySettings(double seconds, bool stacked, bool follow, PlotAxisRange x, PlotAxisRange[] y, bool[] automatic)
         {
-            if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < .00005 || seconds > CurrentHistory.RetentionSeconds ||
+            if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < .00005 || seconds > CurrentHistory.MaximumRetentionSeconds ||
                 y.Length != (stacked ? Chart.GroupCount : 1) || automatic.Length != y.Length)
                 throw new ArgumentException("请检查默认时长与坐标设置。");
             Chart.EndPan(); DefaultSeconds = seconds; Chart.Stacked = stacked; Chart.FollowTime = follow; Chart.View.X = x;

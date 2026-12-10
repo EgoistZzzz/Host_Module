@@ -55,7 +55,7 @@ public static class LoggingTests
         test("USART logging off before DSL connection skips all automatic diagnostics", delegate {
             using (var receiver = new Receiver()) {
                 receiver.SetAutomaticLogging(false);
-                receiver.StartDslogic(new DslogicSettings { CaptureFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "dslogic-pcur-10m-d0.dsl"), Channel = 0, Baud = 10000000 }, 20000);
+                receiver.StartDslogic(new DslogicSettings { CaptureFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "dslogic-justfloat-10m-d0.dsl"), Channel = 0, Baud = 10000000 }, 20000);
                 Wait(delegate { return !receiver.Stats().Running; }); receiver.Stop(); var stats = receiver.Stats();
                 Check(stats.Samples > 0 && stats.DiagnosticPath == null && stats.DiagnosticError == null && !stats.AutomaticLogging, "disabled automatic diagnostics wrote files or broke decoding");
             }

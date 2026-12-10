@@ -67,8 +67,8 @@ namespace PhaseCurrentHost
         public void Observe(ReceiverStats stats, double now, string preview)
         {
             if (now < nextLog) return; nextLog = now + 1;
-            Note("RX bytes=" + stats.Bytes + " crc_valid_blocks=" + stats.Blocks + " crc_errors=" + stats.CrcErrors + " invalid_headers=" + stats.Headers + " discarded=" + stats.Discarded + " | " + stats.Diagnosis);
-            if (!string.IsNullOrEmpty(stats.ProtocolFailure)) Note(stats.ProtocolFailure + " | header=" + stats.HeaderHex);
+            Note("RX bytes=" + stats.Bytes + " valid_frames=" + stats.Blocks + " invalid_frames=" + stats.InvalidPayloads + " discarded=" + stats.Discarded + " | " + stats.Diagnosis);
+            if (!string.IsNullOrEmpty(stats.ProtocolFailure)) Note(stats.ProtocolFailure);
             if (stats.Blocks == 0 && stats.Bytes > 0) Note("RAW TAIL\r\n" + preview);
         }
         public void Finish(ReceiverStats stats)

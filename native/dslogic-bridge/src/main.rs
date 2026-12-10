@@ -1,5 +1,5 @@
 //! Host internal transport only. stdout is binary; all messages go to stderr.
-//! The MCU continues its existing UART/PCUR transmission; no target writes.
+//! The bridge captures the existing UART signal; no target writes.
 use dsview_cap_rs::{DslogicConfig, VTH_VOLTAGE, open_device, start_capture};
 use std::io::{BufWriter, Write};
 

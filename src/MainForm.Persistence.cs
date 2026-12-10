@@ -35,7 +35,7 @@ namespace MotorHost
             s.Set("form.left", WindowState == FormWindowState.Normal ? Left : RestoreBounds.Left);
             s.Set("form.top", WindowState == FormWindowState.Normal ? Top : RestoreBounds.Top);
             s.Set("form.maximized", WindowState == FormWindowState.Maximized);
-            s.Set("form.panel", !workspace.Panel1Collapsed); s.Set("form.split", DisplayLayout.Pixels(preferredSidebarWidth, DeviceDpi));
+            s.Set("form.panel", controlPanelVisible); s.Set("form.split", DisplayLayout.Pixels(preferredSidebarWidth, DeviceDpi));
             s.Set("form.preview", previewExpanded); s.Set("form.logFollow", followLog.Checked);
             SaveChoice(s, "can.protocol", canProtocols); SaveChoice(s, "can.classicFeedback", classicFeedback);
             s.Set("can.softwareSpeed", softwareSpeed.Text); s.Set("can.softwareCurrent", softwareCurrent.Text);

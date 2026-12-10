@@ -51,7 +51,7 @@ namespace MotorHost
                 using (var stream = new FileStream(fixture, FileMode.CreateNew, FileAccess.Write))
                     for (uint index = 0; index < 600000; index += 32) {
                         uint first = index;
-                        byte[] bytes = WireProtocol.EncodeCurrent(first, delegate(int row, int channel) {
+                        byte[] bytes = WireProtocol.EncodeFrames(32, 9, delegate(int row, int channel) {
                             return (float)((channel + 1) * Math.Sin((first + row) * .002 + channel));
                         });
                         stream.Write(bytes, 0, bytes.Length);
@@ -69,7 +69,7 @@ namespace MotorHost
                 }
             });
             monitorTabs.SelectedIndex = 2;
-            ModuleCheck(usart.Receiver.Stats().Samples == 600000 && usart.Receiver.Stats().CrcErrors == 0, "性能样例接收不完整");
+            ModuleCheck(usart.Receiver.Stats().Samples == 600000 && usart.Receiver.Stats().InvalidPayloads == 0, "性能样例接收不完整");
             usart.TickUi();
             var scope = usart.Curves;
             var window = scope.BindChannel(new ScopeChannel(FrameKind.Fast, 0), null, new Point(10, 10));
@@ -122,7 +122,7 @@ namespace MotorHost
             ClearLog(); ModuleCheck(logGrid.RowCount == 0 && logCount == 0, "日志清空未复位");
             File.WriteAllText(Path.Combine(output, "async-and-log.txt"), "PASS: obsolete async frame discarded after zoom/clear; acquisition cache preserved; virtual CAN log keeps latest 2000 rows in order, retains FD+B tooltip, clears correctly.");
             File.WriteAllText(Path.Combine(output, "performance.csv"), performanceReport.ToString(), new UTF8Encoding(true));
-            File.WriteAllText(Path.Combine(output, "performance.txt"), "PASS: idle, 600000-sample PCUR replay, six-lane rendering, full CAN log and page switching. Offline only.");
+            File.WriteAllText(Path.Combine(output, "performance.txt"), "PASS: idle, 600000-sample JustFloat replay, six-lane rendering, full CAN log and page switching. Offline only.");
         }
     }
 }

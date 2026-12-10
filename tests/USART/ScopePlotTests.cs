@@ -30,6 +30,7 @@ public static class ScopePlotTests
                 input.Set("can.motor", 1); input.Set("can.connection", 0); input.Set("can.port", "COM87"); input.Set("can.mode", 1);
                 input.Set("can.target", "3.5"); input.Set("can.duration", "0"); input.Set("canPlot.window", 60);
                 input.Set("usart.source", 1); input.Set("usart.port", "COM89"); input.Set("usart.baud", 12000000); input.Set("usart.sample", 20000);
+                input.Set("usart.cacheSeconds", 120);
                 input.Set("usart.logicChannel", 7); input.Set("usart.invert", true); input.Set("timer.channel", 3); input.Set("timer.clock", 200000000);
                 input.Set("timer.max", 4999); input.Set("timer.enabled", true); input.Set("baud.live.mode", 2); input.Set("baud.live.manual", 11800000);
                 input.Set("scope.pages", 2); input.Set("scope.selected", 1); input.Set("scope.p0.name", "电流"); input.Set("scope.p1.name", "反馈");
@@ -65,9 +66,10 @@ public static class ScopePlotTests
                     Check(restored.Text("can.port", "") == "COM87" && restored.Int("scope.p0.w0.series", 0, 0, 64) == 2, "close/reopen settings lost");
                     var usart = (UsartView)typeof(MainForm).GetField("usart", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(reopened);
                     Check(!usart.Receiver.Stats().Running, "reopening started acquisition");
+                    Check(restored.Int("usart.cacheSeconds", 0, 0, 600) == 120, "reopening lost cache duration");
                     Check((SessionState)typeof(MainForm).GetField("state", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(reopened) == SessionState.Disconnected, "reopening connected CAN");
                     usart.StartDemo();
-                    Check(usart.Receiver.Stats().Running, "simulated connection did not start");
+                    Check(usart.Receiver.Stats().Running && usart.Receiver.Stats().CacheSeconds == 120, "simulated connection did not apply restored cache duration");
                     var connected = new SessionSettings(); reopened.CaptureSession(connected);
                     Check(connected.Int("scope.p0.w0.series", 0, 0, 128) == 2, "simulated connection discarded layout");
                     usart.ShutdownAsync().Wait(5000);
@@ -179,13 +181,13 @@ public static class ScopePlotTests
                     "reference requires a physical USART connection");
                 var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                 typeof(Receiver).GetField("replaying", flags).SetValue(receiver, true);
-                var frame = WireProtocol.EncodeCurrent(0, delegate(int row, int channel) { return channel + row; });
+                var frame = WireProtocol.EncodeFrames(32, 9, delegate(int row, int channel) { return channel + row; });
                 double before = HostTime.Now;
                 typeof(Receiver).GetMethod("Feed", flags).Invoke(receiver, new object[] { frame, frame.Length });
                 var anchor = receiver.DisplayTime;
                 Check(anchor.Replay && anchor.Anchored && anchor.HostSeconds >= before && anchor.HostSeconds <= HostTime.Now &&
-                    Math.Abs(anchor.SampleSeconds - .00155) < 1e-9, "first-packet arrival anchor");
-                frame = WireProtocol.EncodeCurrent(32, delegate(int row, int channel) { return channel + row; });
+                    Math.Abs(anchor.SampleSeconds) < 1e-9, "first-packet arrival anchor");
+                frame = WireProtocol.EncodeFrames(32, 9, delegate(int row, int channel) { return channel + row; });
                 typeof(Receiver).GetMethod("Feed", flags).Invoke(receiver, new object[] { frame, frame.Length });
                 Check(object.ReferenceEquals(anchor, receiver.DisplayTime), "later packet shifted all reference timestamps");
                 scope.RefreshData();
@@ -216,6 +218,94 @@ public static class ScopePlotTests
                 typeof(Control).GetMethod("OnMouseDown", flags).Invoke(tree, new object[] { new MouseEventArgs(MouseButtons.Left, 1, tree.Width - 8, y, 0) });
                 typeof(Control).GetMethod("OnMouseMove", flags).Invoke(tree, new object[] { new MouseEventArgs(MouseButtons.Left, 0, tree.Width - 40, y, 0) });
                 Check(drags == 2 && received.IsReference, "value side cannot drag");
+            }
+        });
+        test("nominal cache retention respects time, group and scalar limits", delegate {
+            Check(CurrentHistory.NominalRetention(1000, 1) == 60, "sixty-second hard ceiling");
+            Check(CurrentHistory.NominalRetention(40000, 1) == 30, "sample group limit");
+            Check(CurrentHistory.NominalRetention(20000, 7) == 1142857 / 20000.0, "seven-channel scalar limit");
+            Check(CurrentHistory.NominalRetention(20000, 64) == 6.25, "64-channel scalar limit");
+            Check(CurrentHistory.NominalRetention(20000, 7, 10) == 10, "short configured duration");
+            Check(CurrentHistory.NominalRetention(20000, 7, 120) == 120, "extended configured duration");
+            Check(CurrentHistory.NominalRetention(20000, 7, 600) == 150, "extended group limit");
+            Check(CurrentHistory.NominalRetention(20000, 64, 600) == 18.75, "extended scalar limit");
+        });
+        test("selectable duration retains older samples and a chunked history wraps in order", delegate {
+            var extended = CurrentHistory.ForDuration(120);
+            extended.Add(new[] { Sample(0, 0, 0), Sample(60, 1, 1), Sample(119, 2, 2) });
+            Check(extended.Count == 3, "extended cache evicted default-duration history");
+            extended.Add(new[] { Sample(121, 3, 3) });
+            Check(extended.Count == 3 && extended.At(0).Index == 1 && extended.Evicted == 1, "extended time limit not applied");
+
+            const int capacity = 4103, total = 13987;
+            var wrapped = new CurrentHistory(capacity, 120);
+            var samples = new CurrentSample[total];
+            for (int i = 0; i < total; i++) samples[i] = Sample(i * .001, (uint)i, i);
+            wrapped.Add(samples);
+            var snapshot = wrapped.Snapshot();
+            Check(snapshot.Length == capacity && wrapped.Evicted == total - capacity, "chunked group limit");
+            for (int i = 0; i < snapshot.Length; i++)
+                Check(snapshot[i].Index == i + total - capacity && wrapped.Contains(snapshot[i]), "chunk order at wrap or annotation identity changed");
+
+            var shortWindow = new CurrentHistory(10007, 1);
+            shortWindow.Add(samples);
+            Check(shortWindow.Count >= 1000 && shortWindow.Count <= 1001 && shortWindow.Latest == samples[total - 1].Seconds &&
+                shortWindow.At(0).Seconds >= shortWindow.Latest - 1.000000001, "recycled chunks lost short-window samples");
+            shortWindow.Clear();
+            shortWindow.Add(new[] { Sample(0, 0, 0) });
+            Check(shortWindow.Count == 1 && shortWindow.Evicted == 0, "cleared cache retained stale samples");
+        });
+        test("continuing display restarts the chart and retains the whole acquisition buffer", delegate {
+            using (var receiver = new Receiver())
+            using (var scope = new CurveView(receiver)) {
+                var feed = typeof(Receiver).GetMethod("Feed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                byte[] old = WireProtocol.EncodeFrames(4, 1, delegate { return 2; });
+                feed.Invoke(receiver, new object[] { old, old.Length });
+                var window = scope.BindChannel(new ScopeChannel(FrameKind.Fast, 0), null, Point.Empty);
+                scope.SetPaused(true);
+                feed.Invoke(receiver, new object[] { old, old.Length });
+                scope.ResumeDisplay();
+                scope.RefreshData(true);
+                Check(!scope.Paused && window.Chart.StartSeconds == 0 &&
+                    window.Chart.Series[0].Samples.Length == 0 && receiver.AllCacheSnapshot().Length == 8,
+                    "resume retained old plot points or cleared capture buffer");
+                byte[] next = WireProtocol.EncodeFrames(2, 1, delegate { return 7; });
+                feed.Invoke(receiver, new object[] { next, next.Length }); scope.RefreshData(true);
+                var shown = window.Chart.Series[0].Samples;
+                Check(shown.Length == 2 && shown[0].Index == 8 && shown[0].Value(0) == 7 &&
+                    Math.Abs(shown[0].Seconds - .00005) < 1e-10, "new samples were not rebased near zero");
+                Check(receiver.ContainsSample(FrameKind.Fast, shown[0], receiver.CacheSnapshot()[7].Seconds), "rebased point lost its sample identity");
+                Check(receiver.Stats().Samples == 10 && receiver.AllCacheSnapshot().Length == 10, "display restart changed receive statistics or buffer");
+            }
+        });
+        test("CAN catalog redraws only changed values and retains selection during periodic refresh", delegate {
+            using (var browser = new ChannelBrowser()) {
+                browser.Size = new Size(220, 550);
+                browser.EnableReferences(); browser.EnableFeedback(); browser.CreateControl(); browser.PerformLayout();
+                var reference = (TreeView)browser.Controls.Find("CanReferenceSignals", true)[0];
+                var feedback = (TreeView)browser.Controls.Find("CanFeedbackSignals", true)[0];
+                Check(reference.Handle != IntPtr.Zero && feedback.Handle != IntPtr.Zero, "native controls unavailable");
+                reference.SelectedNode = reference.Nodes[2];
+                feedback.SelectedNode = feedback.Nodes[1];
+                var referenceAreas = new System.Collections.Generic.List<Rectangle>();
+                var feedbackAreas = new System.Collections.Generic.List<Rectangle>();
+                reference.Invalidated += delegate(object sender, InvalidateEventArgs e) { referenceAreas.Add(e.InvalidRect); };
+                feedback.Invalidated += delegate(object sender, InvalidateEventArgs e) { feedbackAreas.Add(e.InvalidRect); };
+                for (int i = 0; i < 10; i++) { browser.UpdateReferences(null); browser.UpdateFeedback(null); }
+                Check(referenceAreas.Count == 0 && feedbackAreas.Count == 0, "idle refresh redraws unchanged CAN lists");
+                var sample = new CurrentSample { ChannelCount = 3, RawValues = new[] { float.NaN, 1.234561f, float.NaN } };
+                browser.UpdateFeedback(sample);
+                Rectangle row = feedback.Nodes[1].Bounds;
+                Check(referenceAreas.Count == 0 && feedbackAreas.Count == 1 &&
+                    feedbackAreas[0].Top == row.Top && feedbackAreas[0].Height == row.Height && feedbackAreas[0].Left > row.Right,
+                    "feedback refresh redraws more than the changed value cell");
+                feedbackAreas.Clear();
+                sample.RawValues = new[] { float.NaN, 1.234562f, float.NaN }; sample.Seconds = 1;
+                browser.UpdateFeedback(sample);
+                Check(feedbackAreas.Count == 0, "display-equivalent values redraw");
+                browser.UpdateFeedback(null);
+                Check(feedbackAreas.Count == 1 && feedback.SelectedNode == feedback.Nodes[1] && reference.SelectedNode == reference.Nodes[2],
+                    "clearing the value did not repaint or reset selection");
             }
         });
         test("scope sub-millisecond line and markers use one transform at normal and enlarged sizes", delegate {

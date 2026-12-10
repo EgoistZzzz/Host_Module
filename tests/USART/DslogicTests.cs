@@ -14,19 +14,14 @@ public static class DslogicTests
     static byte[] Frames(int count)
     {
         var bytes = new List<byte>();
-        for (int j = 0; j < count; j++) bytes.AddRange(WireProtocol.EncodeLegacy((uint)(j * 32), delegate(int i, int c) { return (float)(i * .25 + c * 2 - 5); }));
+        for (int j = 0; j < count; j++) bytes.AddRange(WireProtocol.EncodeFrames(32, 3, delegate(int i, int c) { return (float)(i * .25 + c * 2 - 5); }));
         return bytes.ToArray();
     }
     static byte[] CurrentSevenFrames(int count)
     {
         var stream = new List<byte>();
-        for (int block = 0; block < count; block++) {
-            var frame = new byte[911]; frame[0] = 80; frame[1] = 67; frame[2] = 85; frame[3] = 82;
-            WireProtocol.PutU32(frame, 4, (uint)(block * 32)); frame[8] = 32; frame[10] = 7;
-            for (int row = 0; row < 32; row++) for (int channel = 0; channel < 7; channel++)
-                Buffer.BlockCopy(BitConverter.GetBytes((float)(channel * 10 + row * .25 - 5)), 0, frame, 15 + (row * 7 + channel) * 4, 4);
-            WireProtocol.PutU32(frame, 11, WireProtocol.CurrentFrameCrc(frame, frame.Length)); stream.AddRange(frame);
-        }
+        for (int block = 0; block < count; block++)
+            stream.AddRange(WireProtocol.EncodeFrames(32, 7, delegate(int row, int channel) { return (float)(channel * 10 + row * .25 - 5); }));
         return stream.ToArray();
     }
     // Independent waveform generator: map every physical sample to the source bit.
@@ -104,17 +99,17 @@ public static class DslogicTests
             bool rejected = false; using (var receiver = new Receiver()) { try { receiver.StartDslogic(new DslogicSettings { Channel = 16 }, 20000); } catch (ArgumentException) { rejected = true; } }
             Check(rejected, "invalid channel");
         });
-        test("logic waveform feeds real PCUR CRC parser with exact float values", delegate {
+        test("logic waveform feeds JustFloat parser with exact float values", delegate {
             long valid; var bytes = Frames(4); var wave = Wave(bytes, 100000000, 10000000, false, -1, out valid); LogicUartDecoder decoder;
             var decoded = Decode(wave, valid, 131, 100000000, 10000000, false, out decoder);
             var parser = new StreamParser(); var blocks = new List<CurrentBlock>(); parser.Feed(decoded, 0, decoded.Length, blocks.Add);
-            Check(parser.Blocks == 4 && parser.Samples == 128 && parser.CrcErrors == 0 && blocks[0].Values[1] == -3, "PCUR values/CRC");
+            Check(parser.Blocks == 128 && parser.Samples == 128 && parser.InvalidPayloads == 0 && blocks[0].Values[1] == -3, "PCUR values/frame validation");
         });
-        test("bad CRC from a logic trace is discarded and later frames recover", delegate {
-            byte[] bytes = Frames(3); bytes[416] ^= 1; long valid; var wave = Wave(bytes, 100000000, 10000000, false, -1, out valid); LogicUartDecoder decoder;
+        test("misaligned frame from a logic trace is discarded and later frames recover", delegate {
+            var source = Frames(3); byte[] bytes = source.Take(16).Concat(new byte[] { 1 }).Concat(source.Skip(16)).ToArray(); long valid; var wave = Wave(bytes, 100000000, 10000000, false, -1, out valid); LogicUartDecoder decoder;
             var decoded = Decode(wave, valid, 113, 100000000, 10000000, false, out decoder);
             var parser = new StreamParser(); parser.Feed(decoded, 0, decoded.Length, delegate { });
-            Check(parser.Blocks == 2 && parser.CrcErrors == 1 && parser.Samples == 64, "CRC was relaxed");
+            Check(parser.Blocks == 95 && parser.InvalidPayloads == 1 && parser.Samples == 95, "misaligned frame was accepted");
         });
         test("baud correction uses current GD32 divider rounding for 16x and 8x", delegate {
             var correction = UartBaudSettings.Current125P();
@@ -152,7 +147,7 @@ public static class DslogicTests
         });
         foreach (int mode in new[] { 16, 8, 0 }) {
             int oversampling = mode;
-            test("physical divider waveform decodes exact bytes and CRC at mode " + mode, delegate {
+            test("physical divider waveform decodes exact bytes and frame validation at mode " + mode, delegate {
                 int nominal = oversampling == 0 ? 15000000 : 12000000;
                 long rate = oversampling == 0 ? 250000000 : 100000000;
                 // Transmitter clock / integer ticks: independent of the production correction calculation.
@@ -168,7 +163,7 @@ public static class DslogicTests
                     }
                     Check(bytes.SequenceEqual(decoded) && decoder.FramingErrors == 0 && decoder.FalseStarts == 0, "physical byte/stop mismatch");
                     var parser = new StreamParser(); parser.Feed(decoded.ToArray(), 0, decoded.Count, delegate { }); parser.Flush(delegate { }, true);
-                    Check(parser.Blocks == 3 && parser.CrcErrors == 0 && parser.Samples == 96, "physical CRC/frames");
+                    Check(parser.Blocks == 96 && parser.InvalidPayloads == 0 && parser.Samples == 96, "physical frame validation/frames");
                 }
             });
         }
@@ -220,7 +215,7 @@ public static class DslogicTests
                         BaudCorrection = UartBaudSettings.Current125P() }, 20000);
                     var watch = Stopwatch.StartNew(); while (receiver.Stats().Running && watch.ElapsedMilliseconds < 4000) Thread.Sleep(5); receiver.Stop();
                     var stats = receiver.Stats();
-                    Check(stats.Error == null && stats.FastChannels == 7 && stats.Blocks == 5 && stats.CrcErrors == 0 && stats.UartFramingErrors == 0 && stats.Missing == 0, "receiver did not use actual baud");
+                    Check(stats.Error == null && stats.FastChannels == 7 && stats.Blocks == 160 && stats.InvalidPayloads == 0 && stats.UartFramingErrors == 0 && stats.Missing == 0, "receiver did not use actual baud");
                     Check(stats.Baud == 12000000 && Math.Abs(stats.LogicDecodeBaud - 200000000.0 / 17) < .000001, "nominal/actual conflated");
                     Check(receiver.CacheSnapshot()[1].Value(3) == 25.25f, "current 7-channel CH3 value changed");
                     string meta = stats.Summary();
@@ -240,7 +235,7 @@ public static class DslogicTests
                 using (var receiver = new Receiver()) {
                     receiver.StartDslogic(new DslogicSettings { CaptureFile = file, Channel = 4, Baud = 10000000 }, 20000);
                     var watch = Stopwatch.StartNew(); while (receiver.Stats().Running && watch.ElapsedMilliseconds < 4000) Thread.Sleep(5); receiver.Stop();
-                    var s = receiver.Stats(); Check(s.Error == null && s.Blocks == 6 && s.Cached == 192 && s.LogicSamples == valid && s.Bytes == bytes.Length, "receiver DSL pipeline");
+                    var s = receiver.Stats(); Check(s.Error == null && s.Blocks == 192 && s.Cached == 192 && s.LogicSamples == valid && s.Bytes == bytes.Length, "receiver DSL pipeline");
                     Check(s.Summary().Contains("logic_sample_rate_hz=100000000") && s.Summary().Contains("uart_decoded_bytes_not_logic_samples"), "metadata layers");
                     var samples = receiver.CacheSnapshot(); Check(Math.Abs(samples[1].Seconds - samples[0].Seconds - .00005) < 1e-12, "group timebase");
                 }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace PhaseCurrentHost
 {
@@ -43,7 +43,7 @@ namespace PhaseCurrentHost
             if (region == PlotZoomRegion.None || wheelDelta == 0) return false;
             double factor = Math.Pow(.8, Math.Max(-20, Math.Min(20, wheelDelta / 120.0)));
             if (region == PlotZoomRegion.XAxis || region == PlotZoomRegion.PlotArea)
-                X = X.Zoom(factor, xFraction, .0002, CurrentHistory.RetentionSeconds, true);
+                X = X.Zoom(factor, xFraction, .0002, CurrentHistory.MaximumRetentionSeconds, true);
             if (region == PlotZoomRegion.YAxis || region == PlotZoomRegion.PlotArea)
                 Y = Y.Zoom(factor, yFraction, .000001, 1e40, false);
             return true;

@@ -104,7 +104,7 @@ namespace MotorHost
         internal static readonly string[] Names = { "角度反馈 (°)", "转速反馈 (rpm)", "Iq 反馈 (A)" };
         internal void Add(double hostSeconds, Feedback value)
         {
-            if (value == null || !value.Finite || (value.Profile.Fd ? value.Mode < 3 || value.Mode > 5 : value.Mode != -1)) return;
+            if (value == null || !value.IsMotionSample) return;
             Append(hostSeconds, new[] { value.Position, value.Speed, value.Iq }, Count == 0 || hostSeconds - Latest > .25);
         }
     }

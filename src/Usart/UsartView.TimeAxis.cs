@@ -7,7 +7,7 @@ namespace PhaseCurrentHost
 {
     public sealed partial class UsartView
     {
-        TimerTimeSettings timeSettings = TimerTimeSettings.Current125P();
+        TimerTimeSettings timeSettings = new TimerTimeSettings();
         readonly Label timeSettingsNote = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
         void UpdateTimeSettingsNote()
         {
@@ -37,7 +37,7 @@ namespace PhaseCurrentHost
                 Control field = inputs[i] is NumericUpDown ? MotorHost.MainForm.NumberField((NumericUpDown)inputs[i]) : MotorHost.MainForm.EditableChoice((ComboBox)inputs[i]);
                 field.Dock = DockStyle.Fill; field.Margin = new Padding(3); layout.Controls.Add(field, 1, i + 1);
             }
-            var note = new Label { Text = "当前 125P 源码：CH0，200 MHz，0～4999；默认假定读取时处于上数段。\n仅作用于无版本 PCUR；通道换位请修改此处。异常值回退名义时间，原始数据不变。\n未发送方向位，不能跨上下数段还原时间，也不能实现 CAN 硬件同步。" +
+            var note = new Label { Text = "仅当发送数据包含 TIMER CNT 时启用。请选择实际通道、计数时钟和方向。\n异常计数回退名义时间，原始数据不变。\n未发送方向位，不能跨上下数段还原时间，也不能实现 CAN 硬件同步。" +
                 (readOnly ? "\n请断开接收后修改。" : ""), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.FromArgb(80, 102, 126) };
             layout.Controls.Add(note, 0, 5); layout.SetColumnSpan(note, 2);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };

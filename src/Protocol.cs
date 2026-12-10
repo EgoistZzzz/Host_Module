@@ -7,9 +7,15 @@ namespace MotorHost
 {
     public enum MotionMode { Speed, Position, Current, Hybrid }
 
+    internal sealed class CiH408GainPrecisionException : ArgumentException
+    {
+        public CiH408GainPrecisionException(string message) : base(message) { }
+    }
+
     // Immutable command snapshots: editing a textbox never changes a running frame.
     public sealed class MotionCommand
     {
+        internal const int CiH408GainScale = 10;
         public readonly int JointId;
         public readonly MotorProfile Profile;
         public readonly MotionMode Mode;
@@ -39,7 +45,12 @@ namespace MotorHost
                 float speedBound = profile.Fd ? profile.MaxSpeed : (float)(21 * 30 / Math.PI);
                 Check(hybridSpeed, -speedBound, speedBound, "混合模式目标速度");
                 Check(feedForward, profile.Fd ? short.MinValue : -300, profile.Fd ? short.MaxValue : 300, "前馈");
-                if (profile.Fd) { CheckStep(kp, 10, "KP", "0.1"); CheckStep(kd, 10, "KD", "0.1"); CheckStep(feedForward, 1, "前馈", "1"); }
+                if (profile.Fd)
+                {
+                    CheckCiH408Gain(kp, "KP");
+                    CheckCiH408Gain(kd, "KD");
+                    CheckStep(feedForward, 1, "前馈", "1");
+                }
             }
             Check(target, -bound, bound, "参考值");
             if (mode == MotionMode.Position) Check(speedLimit, profile.Fd ? 0.001f : 0.1f, profile.MaxSpeed, "位置模式速度上限");
@@ -58,6 +69,15 @@ namespace MotorHost
             CurrentLimit = currentLimit; DurationSeconds = duration;
             FrequencyHz = frequencyHz;
             Kp = kp; Kd = kd; HybridSpeed = hybridSpeed; FeedForward = feedForward;
+        }
+
+        static void CheckCiH408Gain(float value, string name)
+        {
+            double scaled = (double)value * CiH408GainScale;
+            if (value == (float)(Math.Round(scaled) / CiH408GainScale)) return;
+            throw new CiH408GainPrecisionException(string.Format(CultureInfo.InvariantCulture,
+                "{0} {1:G7} 无法用 CiH408 的 0.1 步进发送。相邻可编码值为 {2:0.#} 和 {3:0.#}。",
+                name, value, Math.Floor(scaled) / CiH408GainScale, Math.Ceiling(scaled) / CiH408GainScale));
         }
 
         static void CheckStep(float value, int scale, string name, string step)
@@ -98,8 +118,8 @@ namespace MotorHost
             if (Mode == MotionMode.Hybrid)
             {
                 byte[] mixed = new byte[16]; mixed[0] = 0x11;
-                Protocol.Write16(mixed, 1, (int)Math.Round(Kp * 10));
-                Protocol.Write16(mixed, 3, (int)Math.Round(Kd * 10));
+                Protocol.Write16(mixed, 1, (int)Math.Round((double)Kp * CiH408GainScale));
+                Protocol.Write16(mixed, 3, (int)Math.Round((double)Kd * CiH408GainScale));
                 Protocol.WriteFloat(mixed, 5, Target);
                 Protocol.WriteFloat(mixed, 9, HybridSpeed);
                 Protocol.Write16(mixed, 13, (int)FeedForward);
@@ -160,6 +180,9 @@ namespace MotorHost
         // 125P/100P snapshots send a constant; 60P uses sampled bus voltage; 40H has no voltage field.
         public float ProtocolVoltage;
         public bool Finite { get { return Protocol.IsFinite(Position) && Protocol.IsFinite(Speed) && Protocol.IsFinite(Iq); } }
+        // CiH408 modes 2–5 are motion feedback. 0 and 1 are stop/enable markers.
+        internal bool IsMotionSample
+        { get { return Finite && (Profile.Fd ? Mode >= 2 && Mode <= 5 : Mode == -1); } }
         public static Feedback Decode(CanFrame frame)
         { return Decode(frame, MotorProfile.CiH408); }
         public static Feedback Decode(CanFrame frame, MotorProfile profile)

@@ -7,7 +7,7 @@ namespace PhaseCurrentHost
 {
     public enum TimerTimeStatus { Nominal, Corrected, MissingChannel, InvalidCount, UnsupportedFormat }
 
-    // PCUR carries dimensions, not field identities or the timer direction bit.
+    // JustFloat carries values, not field identities or the timer direction bit.
     // A fixed counting branch must be known independently; CNT is not a timestamp.
     public sealed class TimerTimeSettings
     {
@@ -31,7 +31,7 @@ namespace PhaseCurrentHost
             return "timer_axis_enabled=" + Enabled.ToString().ToLowerInvariant() + "\r\ntimer_axis_channel=" + Channel +
                 "\r\ntimer_axis_clock_hz=" + ClockHz.ToString("R", CultureInfo.InvariantCulture) +
                 "\r\ntimer_axis_max_count=" + MaxCount + "\r\ntimer_axis_count_down=" + CountDown.ToString().ToLowerInvariant() +
-                "\r\ntimer_axis_method=fixed_branch_relative_phase_v1\r\ntimer_axis_scope=current_no_version_PCUR_only";
+                "\r\ntimer_axis_method=fixed_branch_relative_phase_v1\r\ntimer_axis_scope=justfloat_with_explicit_timer_channel";
         }
         // Old files without these keys stay nominal unless the caller explicitly supplies settings.
         public static TimerTimeSettings ReadRecording(string input)

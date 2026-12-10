@@ -8,7 +8,9 @@ namespace MotorHost
     {
         readonly SplitContainer workspace = new SplitContainer();
         readonly TableLayoutPanel leftContent = new TableLayoutPanel(), motionGrid = new TableLayoutPanel();
-        bool resizingLeftPanels;
+        bool resizingLeftPanels, controlPanelVisible = true;
+        Panel feedbackCard;
+        const int FeedbackRows = 7;
         bool previewExpanded = true;
         int lastModeRows = -1;
         string leftLayoutKey;
@@ -290,9 +292,11 @@ namespace MotorHost
             workspace.Size = new Size(1300, 650); workspace.Dock = DockStyle.Fill; workspace.Margin = new Padding(0);
             workspace.SplitterWidth = 10; workspace.Panel1MinSize = 0; workspace.Panel2MinSize = 0;
             workspace.BackColor = UiTheme.AppBackground; workspace.Panel1.AutoScroll = true; root.Controls.Add(workspace, 0, 1);
-            leftContent.ColumnCount = 1; leftContent.RowCount = 2; leftContent.Dock = DockStyle.Top;
+            leftContent.ColumnCount = 1; leftContent.RowCount = 4; leftContent.Dock = DockStyle.Top;
             leftContent.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             leftContent.Margin = new Padding(0); leftContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 500));
+            leftContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 194));
+            leftContent.RowStyles.Add(new RowStyle(SizeType.Absolute, 200));
             leftContent.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); workspace.Panel1.Controls.Add(leftContent);
             workspace.SizeChanged += delegate { ResizeWorkspace(); };
             workspace.SplitterMoved += delegate {
@@ -302,20 +306,15 @@ namespace MotorHost
             workspace.Panel1.SizeChanged += delegate { ResizeLeftPanels(); };
             tabs.Dock = DockStyle.Fill; tabs.Margin = new Padding(0, 0, 0, 4); tabs.Padding = new Point(16, 5);
             tabs.Appearance = TabAppearance.Normal;
-            leftContent.Controls.Add(tabs, 0, 0); BuildMotionTab(); BuildSettingsTab(); BuildCanSettingsTab(); BuildPreview();
+            leftContent.Controls.Add(tabs, 0, 0); BuildMotionTab(); BuildSettingsTab(); BuildCanSettingsTab(); BuildFeedback(); BuildPreview();
             curves.SetProfile(SelectedProtocol);
             tabs.SelectedIndexChanged += delegate { UpdatePreview(); };
-            var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
-            monitorLayout = right;
-            right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            right.RowStyles.Add(new RowStyle(SizeType.Absolute, 154)); right.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            workspace.Panel2.Controls.Add(right); BuildFeedback(right); BuildMonitoring(right);
-            curves.ExpandedChanged += delegate(bool expanded)
-            {
+            BuildMonitoring();
+            curves.ExpandedChanged += delegate(bool expanded) {
                 canCurvesExpanded = expanded;
-                UpdateMonitorLayout(right, expanded);
+                UpdateControlPanelVisibility();
             };
-            monitorTabs.SelectedIndexChanged += delegate { UpdateMonitorLayout(right, canCurvesExpanded); };
+            monitorTabs.SelectedIndexChanged += delegate { UpdateControlPanelVisibility(); };
 
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
             footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -329,7 +328,7 @@ namespace MotorHost
             canProtocols.SelectedIndexChanged += delegate { ChangeCanProtocol(); };
         }
         bool resizingWorkspace;
-        TableLayoutPanel connectionHub, monitorLayout, feedbackTable;
+        TableLayoutPanel connectionHub;
 
         void ResizeWorkspace()
         {
@@ -360,8 +359,6 @@ namespace MotorHost
                     }
                     ResizeLeftPanels();
                 }
-                if (monitorLayout != null && feedbackTable != null && feedbackTable.Controls.Count == 12)
-                    UpdateMonitorLayout(monitorLayout, canCurvesExpanded);
             }
             finally { resizingWorkspace = false; }
         }
@@ -424,7 +421,7 @@ namespace MotorHost
         }
         void ResizeLeftPanels()
         {
-            if (resizingLeftPanels || workspace.Panel1Collapsed || leftContent.RowStyles.Count < 2 ||
+            if (resizingLeftPanels || workspace.Panel1Collapsed || feedbackCard == null ||
                 tabs.SelectedTab == null || preview.Parent == null || tabs.SelectedTab.Controls.Count == 0) return;
             Control card = tabs.SelectedTab.Controls[0]; TableLayoutPanel grid = null;
             foreach (Control child in card.Controls) if (child is TableLayoutPanel) { grid = (TableLayoutPanel)child; break; }
@@ -460,21 +457,21 @@ namespace MotorHost
                         preview.Margin.Vertical + copy.GetPreferredSize(new Size(textWidth, 0)).Height + copy.Margin.Vertical;
                     return new Size(top, previewHeight);
                 };
+                int feedbackHeight = FeedbackRows * DisplayLayout.Pixels(22, DeviceDpi) +
+                    feedbackCard.Padding.Vertical + feedbackCard.Margin.Vertical;
                 Size needed = measure(width);
-                if (needed.Width + needed.Height > height) needed = measure(width - scrollbar);
-                int spare = Math.Max(0, height - needed.Width - needed.Height);
-                // Keep the original compact control rows. Extra height belongs
-                // to the preview, rather than stretching parameter spacing.
-                if (previewExpanded) needed.Height += spare;
+                if (needed.Width + needed.Height + feedbackHeight > height) needed = measure(width - scrollbar);
+                int contentHeight = needed.Width + needed.Height + feedbackHeight;
                 workspace.Panel1.SuspendLayout(); leftContent.SuspendLayout();
                 try {
                     if (grid == motionGrid) {
                         for (int row = 0; row < motionGrid.RowCount - 1; row++) motionGrid.RowStyles[row].Height = MotionRowHeight(row);
                     }
                     if (leftContent.RowStyles[0].Height != needed.Width) leftContent.RowStyles[0].Height = needed.Width;
-                    leftContent.RowStyles[1].SizeType = SizeType.Absolute;
-                    if (leftContent.RowStyles[1].Height != needed.Height) leftContent.RowStyles[1].Height = needed.Height;
-                    if (leftContent.Height != needed.Width + needed.Height) leftContent.Height = needed.Width + needed.Height;
+                    if (leftContent.RowStyles[1].Height != feedbackHeight) leftContent.RowStyles[1].Height = feedbackHeight;
+                    if (leftContent.RowStyles[2].Height != needed.Height) leftContent.RowStyles[2].Height = needed.Height;
+                    int leftHeight = System.Math.Max(height, contentHeight);
+                    if (leftContent.Height != leftHeight) leftContent.Height = leftHeight;
                 } finally { leftContent.ResumeLayout(); workspace.Panel1.ResumeLayout(); }
                 leftLayoutKey = key;
             } finally { resizingLeftPanels = false; }
@@ -566,7 +563,11 @@ namespace MotorHost
             ButtonStyle(connect, "连接", UiTheme.Accent); UiButton.ToolbarSize(connect); connect.Click += delegate { ConnectClick(); };
             query.Text = "查询 ID"; UiButton.ToolbarSize(query); query.Click += delegate { tabs.SelectedIndex = 1; settings.SelectedIndex = 0; ExecuteSettingClick(); }; detail.Controls.Add(query);
             controlPanelButton.Text = "收起面板"; UiButton.ToolbarSize(controlPanelButton);
-            controlPanelButton.Click += delegate { SetControlPanelVisible(workspace.Panel1Collapsed); };
+            controlPanelButton.Click += delegate {
+                bool show = workspace.Panel1Collapsed;
+                if (show && canCurvesExpanded && monitorTabs.SelectedIndex == 0) curves.SetExpanded(false);
+                SetControlPanelVisible(show);
+            };
             detail.Controls.Add(controlPanelButton);
             strip.Controls.Add(connect);
             Action fitDetail = delegate
@@ -634,13 +635,16 @@ namespace MotorHost
             motionGrid.Controls.Add(LabelFor("Iq 参考限幅 (A)"), 0, 4); motionGrid.Controls.Add(Edit(currentLimit, "1"), 1, 4);
             motionGrid.Controls.Add(LabelFor("KP"), 0, 5); motionGrid.Controls.Add(Edit(hybridKp, "0"), 1, 5);
             motionGrid.Controls.Add(LabelFor("KD"), 0, 6); motionGrid.Controls.Add(Edit(hybridKd, "0"), 1, 6);
-            motionGrid.Controls.Add(LabelFor("目标速度 (rpm)"), 0, 7); motionGrid.Controls.Add(Edit(hybridSpeed, "0"), 1, 7);
+            motionGrid.Controls.Add(LabelFor("速度参考 (rpm)"), 0, 7); motionGrid.Controls.Add(Edit(hybridSpeed, "0"), 1, 7);
+            help.SetToolTip(hybridSpeed, "速度误差由 KD 加权，与 KP 加权的位置误差和前馈一起作用。");
             motionGrid.Controls.Add(LabelFor("前馈"), 0, 8); motionGrid.Controls.Add(Edit(hybridFeed, "0"), 1, 8);
             motionGrid.Controls.Add(LabelFor("运行时长 (s)"), 0, 9); motionGrid.Controls.Add(Edit(duration, "0"), 1, 9); help.SetToolTip(duration, "0 表示持续运行，最大 3600 秒。");
             frequencies.DropDownStyle = ComboBoxStyle.DropDownList; frequencies.Items.AddRange(new object[] { "20 Hz", "25 Hz", "50 Hz", "100 Hz", "200 Hz" }); frequencies.SelectedIndex = 2;
             motionGrid.Controls.Add(LabelFor("发送频率"), 0, 10); motionGrid.Controls.Add(Choice(frequencies), 1, 10);
-            var enterHint = LabelFor("运行中按 Enter 应用新目标"); enterHint.ForeColor = UiTheme.Accent;
-            motionGrid.Controls.Add(enterHint, 0, 11); motionGrid.SetColumnSpan(enterHint, 2);
+            referenceStatus.Text = "运行中按 Enter 应用新目标";
+            referenceStatus.Dock = DockStyle.Fill; referenceStatus.TextAlign = ContentAlignment.MiddleLeft;
+            referenceStatus.AutoEllipsis = true; referenceStatus.ForeColor = UiTheme.Accent;
+            motionGrid.Controls.Add(referenceStatus, 0, 11); motionGrid.SetColumnSpan(referenceStatus, 2);
             foreach (TextBox input in new TextBox[] { target, speedLimit, currentLimit, hybridKp, hybridKd, hybridSpeed, hybridFeed })
                 help.SetToolTip(input, "运行中按 Enter 应用当前目标和限幅，也可点击应用新目标。编辑数值不会自动发送，空闲时需点击开始发送。");
             ButtonStyle(start, "开始发送 · 自动使能", UiTheme.Accent); start.Click += delegate { StartClick(); }; motionGrid.Controls.Add(start, 0, 12); motionGrid.SetColumnSpan(start, 2);
@@ -695,7 +699,7 @@ namespace MotorHost
         }
         void BuildPreview()
         {
-            var card = Card(""); card.Margin = new Padding(0); leftContent.Controls.Add(card, 0, 1);
+            var card = Card(""); card.Margin = new Padding(0); leftContent.Controls.Add(card, 0, 2);
             card.Padding = new Padding(12, 30, 12, 4);
             previewToggle.Text = "发送预览  ▾"; previewToggle.SetBounds(8, 3, 150, 25);
             previewToggle.FlatStyle = FlatStyle.Flat; previewToggle.FlatAppearance.BorderSize = 0; previewToggle.TextAlign = ContentAlignment.MiddleLeft;
@@ -723,45 +727,52 @@ namespace MotorHost
         }
         void SetControlPanelVisible(bool value)
         {
-            if (workspace.Panel1Collapsed != !value) workspace.Panel1Collapsed = !value;
-            controlPanelButton.Text = value ? "收起面板" : "控制面板";
-            if (value) ResizeWorkspace();
+            controlPanelVisible = value;
+            UpdateControlPanelVisibility();
         }
-        void BuildFeedback(TableLayoutPanel right)
+        void UpdateControlPanelVisibility()
         {
-            var card = Card("实时反馈"); right.Controls.Add(card, 0, 0);
-            card.Padding = new Padding(12, 30, 12, 6); card.Margin = new Padding(0, 0, 0, 6);
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4, Margin = new Padding(0) };
-            feedbackTable = layout;
-            for (int i = 0; i < 3; i++) layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
-            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22)); layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
-            Label[] big = { feedbackPosition, feedbackSpeed, feedbackIq };
-            string[] names = { "输出轴角度  °", "输出轴转速  rpm", "反馈 Iq  A" };
-            for (int i = 0; i < 3; i++)
-            {
-                var metric = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Margin = new Padding(0, 0, 12, 2) };
-                metric.RowStyles.Add(new RowStyle(SizeType.Absolute, 18)); metric.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-                var caption = LabelFor(names[i]); caption.ForeColor = UiTheme.Muted; metric.Controls.Add(caption, 0, 0);
-                big[i].Text = "— / —"; big[i].Dock = DockStyle.Fill; big[i].AutoEllipsis = true;
-                big[i].Font = new Font("Segoe UI", 17, FontStyle.Bold); big[i].ForeColor = UiTheme.Accent;
-                metric.Controls.Add(big[i], 0, 1); layout.Controls.Add(metric, i, 0);
-            }
-            Label[] small = { feedbackMode, feedbackFault, feedbackTemperature, age, remaining, feedbackRate, recentReference, positionError, referenceStatus };
-            string[] captions = { "模式", "故障", "电机 / MOS", "反馈", "剩余时间", "发送频率", "最近发送", "位置误差", "参考更新" };
-            for (int i = 0; i < small.Length; i++)
-            {
-                var pair = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0, 0, 12, 0) };
-                pair.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-                pair.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, i % 3 == 2 ? 82 : 62)); pair.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-                var caption = LabelFor(captions[i]); caption.ForeColor = UiTheme.Muted; pair.Controls.Add(caption, 0, 0);
-                small[i].Text = "—"; small[i].Dock = DockStyle.Fill; small[i].AutoEllipsis = true;
-                small[i].TextAlign = ContentAlignment.MiddleLeft; small[i].ForeColor = UiTheme.InkSecondary;
-                pair.Controls.Add(small[i], 1, 0); layout.Controls.Add(pair, i % 3, i / 3 + 1);
-            }
-            card.Controls.Add(layout);
+            bool visible = controlPanelVisible && !(canCurvesExpanded && monitorTabs.SelectedIndex == 0);
+            if (workspace.Panel1Collapsed != !visible) workspace.Panel1Collapsed = !visible;
+            controlPanelButton.Text = visible ? "收起面板" : "控制面板";
+            if (visible) ResizeWorkspace();
         }
-        void BuildMonitoring(TableLayoutPanel right)
+        void BuildFeedback()
+        {
+            feedbackCard = Card("实时反馈");
+            feedbackCard.Name = "CanFeedbackCard";
+            feedbackCard.Padding = new Padding(12, 26, 12, 6);
+            feedbackCard.Margin = new Padding(0, 0, 0, 4);
+            var layout = new TableLayoutPanel {
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = FeedbackRows, Margin = Padding.Empty
+            };
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 41));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 59));
+            Label[] values = { feedbackPosition, feedbackSpeed, feedbackIq, feedbackMode, feedbackFault, feedbackTemperature, positionError };
+            string[] captions = { "输出轴角度 (°)", "输出轴转速 (rpm)", "Iq (A)", "模式", "故障", "电机 / MOS", "位置误差" };
+            var numberFont = new Font(Font, FontStyle.Bold);
+            feedbackCard.Disposed += delegate { numberFont.Dispose(); };
+            for (int row = 0; row < FeedbackRows; row++)
+            {
+                layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / FeedbackRows));
+                var caption = LabelFor(captions[row]);
+                caption.ForeColor = UiTheme.Muted;
+                caption.AutoEllipsis = true;
+                layout.Controls.Add(caption, 0, row);
+                var value = values[row];
+                value.Text = row < 3 ? "— / —" : "—";
+                value.Dock = DockStyle.Fill;
+                value.Margin = Padding.Empty;
+                value.AutoEllipsis = true;
+                value.TextAlign = ContentAlignment.MiddleLeft;
+                value.ForeColor = row < 3 ? UiTheme.Muted : UiTheme.InkSecondary;
+                if (row < 3) value.Font = numberFont;
+                layout.Controls.Add(value, 1, row);
+            }
+            feedbackCard.Controls.Add(layout);
+            leftContent.Controls.Add(feedbackCard, 0, 1);
+        }
+        void BuildMonitoring()
         {
             monitorTabs.Dock = DockStyle.Fill; monitorTabs.Margin = new Padding(0); monitorTabs.Padding = new Point(16, 7);
             var curvePage  = new TabPage("实时曲线")  { BackColor = UiTheme.Surface,       Padding = new Padding(0) };
@@ -769,7 +780,7 @@ namespace MotorHost
             var usartPage  = new TabPage("USART 数据") { BackColor = UiTheme.Surface,      Padding = new Padding(0) };
             monitorTabs.TabPages.Add(curvePage); monitorTabs.TabPages.Add(logPage); curvePage.Controls.Add(curves);
             monitorTabs.TabPages.Add(usartPage); usartPage.Controls.Add(usart);
-            right.Controls.Add(monitorTabs, 0, 1); BuildLog(logPage);
+            workspace.Panel2.Controls.Add(monitorTabs); BuildLog(logPage);
             monitorTabs.SelectedIndexChanged += delegate { if (curves.Visible) curves.RefreshPlots(); };
         }
         void BuildLog(TabPage page)

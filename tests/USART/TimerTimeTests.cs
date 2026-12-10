@@ -68,7 +68,7 @@ public static class TimerTimeTests
             string dir = Path.Combine(Path.GetTempPath(), "TimerAxis_" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(dir);
             try {
                 string bin = Path.Combine(dir, "data.bin"), csv = Path.Combine(dir, "data.csv");
-                byte[] frame = WireProtocol.EncodeCurrent(1000, delegate(int i, int c) { return c == 0 ? 800 + (i % 3 - 1) * 100 : c == 3 ? -1.23456f : 0; }); File.WriteAllBytes(bin, frame);
+                byte[] frame = WireProtocol.EncodeFrames(32, 9, delegate(int i, int c) { return c == 0 ? 800 + (i % 3 - 1) * 100 : c == 3 ? -1.23456f : 0; }); File.WriteAllBytes(bin, frame);
                 File.WriteAllText(bin + ".meta.txt", TimerTimeSettings.Current125P().Summary());
                 CsvData.ConvertBin(bin, csv, 20000); string[] lines = File.ReadAllLines(csv); string[] row = lines[2].Split(',');
                 Check(lines[0].EndsWith("timer_status") && row[row.Length - 1] == "Corrected" && row[12] == "-1.23456", "metadata conversion failed");

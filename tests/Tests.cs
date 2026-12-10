@@ -422,6 +422,17 @@ public static class HostTests
                 Reject(delegate { new MotionCommand(1, MotionMode.Hybrid, 0, 1, 1, 0, 50, MotorProfile.CiH408, 1.05f); });
                 Reject(delegate { new MotionCommand(1, MotionMode.Hybrid, 0, 1, 1, 0, 200, MotorProfile.Can20B, 2001); });
             });
+            Test("CiH408 rejects unencodable KD and previews the actual unsigned gain bytes", delegate {
+                foreach (float kd in new[] { .003f, .000001f })
+                    Reject(delegate { new MotionCommand(1, MotionMode.Hybrid, 0, 1, 1, 0, 50, MotorProfile.CiH408, 1.1f, kd); });
+                var command = new MotionCommand(1, MotionMode.Hybrid, 0, 1, 1, 0, 50, MotorProfile.CiH408, 1.1f, .1f);
+                CanFrame frame = command.Frame(0);
+                PreviewField[] fields = SendPreview.Fields(frame);
+                Equal(fields[1].Name, "KP 1.1"); Equal(fields[1].Hex(frame), "0x00 0x0B");
+                Equal(fields[2].Name, "KD 0.1"); Equal(fields[2].Hex(frame), "0x00 0x01");
+                var maximum = new MotionCommand(1, MotionMode.Hybrid, 0, 1, 1, 0, 50, MotorProfile.CiH408, 6553.5f, 6553.5f).Frame(0);
+                Equal(maximum.Data[3], (byte)0xFF); Equal(maximum.Data[4], (byte)0xFF);
+            });
             Test("E V1.2 planetary feedback decodes packed 16/12/12 fields and half-degree temperatures", delegate {
                 var frame = new CanFrame(1, new byte[] { 0x20, 0xFF, 0xFF, 0x00, 0x0F, 0xFF, 101, 104 }, false, false);
                 Feedback planet = Feedback.Decode(frame, MotorProfile.Can20BPlanetary);
@@ -580,6 +591,28 @@ public static class HostTests
                 Assert(h.Add(100, f), "sample rejected"); f.Position = 722; h.Add(100.02, f); h.Add(100.04, f);
                 Equal(h.At(0).Position, 721.25f); Equal(h.At(0).Speed, -2.5f); Equal(h.At(0).Iq, -.75f);
                 Assert(Math.Abs(h.At(1).Seconds - .02) < .000001 && Math.Abs(h.At(2).Seconds - .04) < .000001, "timestamps collapsed to repaint time");
+            });
+            Test("captured CiH408 hybrid feedback reaches both CAN plot histories", delegate {
+                CanFrame frame;
+                Assert(Protocol.TryParse("d001A8020003F1132003D617D6400194D4F60", out frame), "captured frame did not parse");
+                Feedback sample = Feedback.Decode(frame);
+                Assert(sample != null && sample.Mode == 2 && sample.Errors == 0, "wrong hybrid frame classification");
+                Assert(Math.Abs(sample.Position - .5672f) < .0001f && Math.Abs(sample.Speed - .05505f) < .0001f, "wrong feedback units");
+                Equal(sample.Iq, .25f);
+
+                var plots = new FeedbackHistory();
+                var scope = new CanFeedbackHistory();
+                Assert(plots.Add(10, sample), "hybrid feedback dropped from CAN plots");
+                scope.Add(10, sample);
+                Equal(plots.At(0).Mode, 2); Equal(plots.At(0).Iq, .25f);
+                Equal(scope.Count, 1); Equal(scope.Last.Value.Value(2), .25f);
+                foreach (int marker in new[] { 0, 1, 6 })
+                {
+                    sample.Mode = marker;
+                    Assert(!plots.Add(11, sample), "non-motion mode accepted");
+                    scope.Add(11, sample);
+                }
+                Equal(scope.Count, 1);
             });
             Test("curves reject stop-enable markers, nonfinite feedback and backward time", delegate {
                 var h = new FeedbackHistory(); var f = new Feedback { Mode = 4, Speed = 1 };

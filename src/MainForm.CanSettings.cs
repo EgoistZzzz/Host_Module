@@ -120,8 +120,8 @@ namespace MotorHost
             modes.SelectedIndex = 0; hybridKp.Text = hybridKd.Text = hybridSpeed.Text = hybridFeed.Text = "0"; target.Text = "1"; speedLimit.Text = "1"; currentLimit.Text = "1"; duration.Text = "0";
             frequencies.SelectedIndex = Array.IndexOf(new int[] { 20, 25, 50, 100, 200 }, SelectedProtocol.DefaultFrequency);
             ResetCanSettings(); UpdateControls(); UpdatePreview();
-            status.Text = SelectedProtocol.Name + " 未连接 · 编辑不会发送"; age.Text = "等待数据";
-            feedbackRate.Text = remaining.Text = "—"; counts.Text = "TX 0    RX 0";
+            status.Text = SelectedProtocol.Name + " 未连接 · 编辑不会发送";
+            counts.Text = "TX 0    RX 0";
             settingResult.Text = "已选择 " + SelectedProtocol + "；连接后不会自动启动。";
         }
         void ChooseCustomCanSettingsForSmoke()

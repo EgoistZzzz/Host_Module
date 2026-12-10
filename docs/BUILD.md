@@ -28,6 +28,15 @@ clone 后双击根目录 **Build.cmd**，依次完成：环境检查 → C# 编�
 
 官方参考：[Rust 安装](https://rust-lang.org/tools/install/)、[Windows MSVC 配置](https://github.com/rust-lang/rustup/blob/main/doc/user-guide/src/installation/windows-msvc.md)、[Rust 1.85 / edition 2024](https://blog.rust-lang.org/2025/02/20/Rust-1.85.0.html)、[.NET 4.8 检测规则](https://learn.microsoft.com/dotnet/framework/install/how-to-determine-which-versions-are-installed)。
 
+## 构建脚本分工
+
+| 入口 | 用途 |
+|---|---|
+| `Build.cmd` | 克隆后的日常入口。运行全量编译、测试和打包，输出根目录的 `MotorHost.exe`。 |
+| `BuildAll.ps1` | 编排 C# 与 Rust 构建。支持只构建 C#、离线构建和打包。 |
+| `Build.ps1` | 单独编译 C# 主程序。GitHub 的 C# 构建和全量构建都复用这个入口。 |
+| `BuildNative.ps1` | 单独构建 Rust 的 `tools/DSLogicBridge.exe`。改动桥接或排查 USB 构建问题时可单独执行。 |
+
 ## 命令行选项
 
 ```powershell

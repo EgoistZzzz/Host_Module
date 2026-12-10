@@ -41,7 +41,7 @@ namespace PhaseCurrentHost
         readonly FlowLayoutPanel logicOptions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), Padding = new Padding(0) };
         readonly Label modeNote = new Label { AutoSize = true, MaximumSize = new Size(232, 0), ForeColor = Color.FromArgb(100, 115, 135), Margin = new Padding(0, 16, 0, 0) };
         readonly NumericUpDown sampleRate = new NumericUpDown { Minimum = 1, Maximum = 1000000, Value = (decimal)WireProtocol.DefaultSampleRate, Width = 92, ThousandsSeparator = true };
-        readonly Button connect = new MotorHost.UiButton { Text = "连接", Name = "UsartConnect" }, record = new MotorHost.UiButton { Text = "开始原始记录" }, refresh = new MotorHost.UiButton { Text = "刷新" };
+        readonly Button connect = new MotorHost.UiButton { Text = "连接", Name = "UsartConnect" }, record = new MotorHost.UiButton { Name = "UsartRecord", Text = "开始录波" }, refresh = new MotorHost.UiButton { Text = "刷新" };
         internal sealed class ConnectionStrip : FlowLayoutPanel
         {
             internal event Action<int> RowsMeasured;
@@ -72,7 +72,7 @@ namespace PhaseCurrentHost
         readonly ComboBox tableFrame = new ComboBox();
         readonly Label tableNote = new Label { AutoSize = true, Margin = new Padding(8, 4, 0, 0) };
         int tableChannels = -1;
-        readonly TabControl tabs = new TabControl { Dock = DockStyle.Fill };
+        readonly TabControl tabs = new TabControl { Name = "UsartContentTabs", Dock = DockStyle.Fill };
         readonly CheckBox freezeTable = new CheckBox { Text = "冻结数据表", AutoSize = true };
         readonly Timer timer = new Timer { Interval = 33 };
         readonly Stopwatch clock = Stopwatch.StartNew();
@@ -103,7 +103,7 @@ namespace PhaseCurrentHost
             var portField = MotorHost.MainForm.EditableChoice(ports); SizeField(portField, 112); serialOptions.Controls.Add(portField); top.Controls.Add(serialOptions);
             CurveView.AddButton(serialOptions, refresh); refresh.Click += delegate { RefreshPorts(); };
             top.Controls.Add(commonOptions);
-            SetupChoice(baud, 124, new object[] { "115200", "460800", "700000", "921600", "1000000", "2000000", "2500000", "3000000", "4000000", "6000000", "8000000", "10000000", "12000000", "15000000" }); baud.DropDownStyle = ComboBoxStyle.DropDown; baud.Text = WireProtocol.DefaultBaudRate.ToString(CultureInfo.InvariantCulture); baudField = AddField(commonOptions, "波特率", baud);
+            SetupChoice(baud, 124, new object[] { "115200", "460800", "700000", "921600", "1000000", "1152000", "1200000", "2000000", "2500000", "3000000", "4000000", "6000000", "8000000", "10000000", "12000000", "15000000" }); baud.DropDownStyle = ComboBoxStyle.DropDown; baud.Text = WireProtocol.DefaultBaudRate.ToString(CultureInfo.InvariantCulture); baudField = AddField(commonOptions, "波特率", baud);
             sampleRate.Width = 124; sampleRateField = AddField(commonOptions, "采样组/s", sampleRate);
             logicChannelLabel.Text = "通道"; AlignConnectionLabel(logicChannelLabel, Font); logicChannelLabel.Margin = new Padding(2, 0, 2, 0); logicOptions.Controls.Add(logicChannelLabel);
             logicChannel.AccessibleName = "DSLogic 逻辑通道 D0～D15";
@@ -122,11 +122,12 @@ namespace PhaseCurrentHost
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); body.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.Controls.Add(body, 0, 0);
             record.Click += async delegate { await ToggleRecording(); };
             body.Controls.Add(tabs, 0, 0);
-            Curves = new CurveView(Receiver); var curveTab = new TabPage("通道曲线"); curveTab.Controls.Add(Curves); tabs.TabPages.Add(curveTab);
+            Curves = new CurveView(Receiver, record);
+            Curves.EnableSnapshotAction(async delegate { await StageCache(); }); var curveTab = new TabPage("通道曲线"); curveTab.Controls.Add(Curves); tabs.TabPages.Add(curveTab);
             var dataTab = new TabPage("数据打印"); var dataRoot = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
             dataRoot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); dataRoot.RowStyles.Add(new RowStyle(SizeType.AutoSize)); dataRoot.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); dataTab.Controls.Add(dataRoot);
             var dataBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-            SetupChoice(tableFrame, 205, new object[] { "PCUR", "PCMD", "PCSL" });
+            SetupChoice(tableFrame, 205, new object[] { "JustFloat" });
             dataBar.Controls.Add(FlowChoice(tableFrame)); dataBar.Controls.Add(freezeTable); dataBar.Controls.Add(tableNote); dataRoot.Controls.Add(dataBar, 0, 0);
             ConfigureTable(); dataRoot.Controls.Add(table, 0, 1); tabs.TabPages.Add(dataTab);
             tableFrame.SelectedIndexChanged += delegate {
@@ -140,7 +141,8 @@ namespace PhaseCurrentHost
             rawBytes.Font = new Font("Consolas", 10); rawBytes.BackColor = Color.White; rawRoot.Controls.Add(rawBytes, 0, 1); rawTab.Controls.Add(rawRoot); tabs.TabPages.Add(rawTab);
             status.Dock = DockStyle.Fill; status.AutoEllipsis = true; status.TextAlign = ContentAlignment.MiddleLeft; status.ForeColor = Color.FromArgb(80, 100, 124); root.Controls.Add(status, 0, 1);
             var recordTab = new TabPage("接收与记录") { BackColor = Color.White }; recordTab.Controls.Add(BuildRecordingPage()); tabs.TabPages.Add(recordTab);
-            CurveView.AddButton(top, record);
+            sampleRate.ValueChanged += delegate { lastStats = -1; TickUi(); };
+            cacheSeconds.ValueChanged += delegate { lastStats = -1; TickUi(); };
             InitializeConnectionLayout();
             timer.Tick += delegate { TickUi(); }; timer.Start(); RefreshPorts();
             VisibleChanged += delegate { if (Visible) { lastStats = -1; TickUi(); } }; Log("初版就绪。选择真实串口或模拟演示，再点击连接接收。仅接收，不发送电机指令。"); TickUi();
@@ -223,14 +225,14 @@ namespace PhaseCurrentHost
                     if (SourceKind == InputSource.LogicFile) using (var dlg = new OpenFileDialog { Filter = "DSView 逻辑采集|*.dsl" }) {
                         if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return; settings.CaptureFile = dlg.FileName;
                     }
-                    Receiver.StartDslogic(settings, (double)sampleRate.Value, timeSettings);
+                    Receiver.StartDslogic(settings, (double)sampleRate.Value, timeSettings, (int)cacheSeconds.Value);
                 }
                 else {
                     bool demo = SourceKind == InputSource.Demo; if (!demo && string.IsNullOrWhiteSpace(ports.Text)) throw new ArgumentException("请选择实际 COM 口。");
                     if (!demo && ValidateSerialPort != null) {
                         string error = ValidateSerialPort(ports.Text.Trim()); if (error != null) throw new ArgumentException(error);
                     }
-                    Receiver.Start(ports.Text.Trim(), speed, (double)sampleRate.Value, demo, null, demo ? null : timeSettings);
+                    Receiver.Start(ports.Text.Trim(), speed, (double)sampleRate.Value, demo, null, demo ? null : timeSettings, (int)cacheSeconds.Value);
                 }
                 Curves.NewSource(); ResetRates(); TickUi();
             }
@@ -241,11 +243,11 @@ namespace PhaseCurrentHost
         public void StartDslogicFileTest(string file) {
             // 此入口仅用于仓库中的历史 10M 合成 DSL 冒烟样例；正常连接使用界面选择的 12M。
             source.SelectedIndex = (int)InputSource.LogicFile; baud.Text = "10000000"; logicChannel.Value = 0; logicRate.SelectedIndex = 0;
-            Receiver.StartDslogic(new DslogicSettings { CaptureFile = file, Baud = 10000000, Channel = 0 }, 20000); Curves.NewSource(); ResetRates(); TickUi();
+            Receiver.StartDslogic(new DslogicSettings { CaptureFile = file, Baud = 10000000, Channel = 0 }, 20000, cacheSeconds: (int)cacheSeconds.Value); Curves.NewSource(); ResetRates(); TickUi();
         }
         public void StartReplayFile(string path, TimerTimeSettings timer = null)
         {
-            Receiver.Start("", WireProtocol.DefaultBaudRate, (double)sampleRate.Value, false, path, timer);
+            Receiver.Start("", WireProtocol.DefaultBaudRate, (double)sampleRate.Value, false, path, timer, (int)cacheSeconds.Value);
             source.SelectedIndex = (int)InputSource.Replay;
             Curves.NewSource(); ResetRates(); TickUi();
         }
@@ -269,11 +271,11 @@ namespace PhaseCurrentHost
             try
             {
                 if (Receiver.Stats().Recording)
-                { busy = true; TickUi(); await RunReceiverOperation(delegate { Receiver.StopRecording(); }); Log("原始记录已结束：" + Receiver.Stats().RecordingPath); }
+                { busy = true; TickUi(); await RunReceiverOperation(delegate { Receiver.StopRecording(); }); Log("录波已结束：" + Receiver.Stats().RecordingPath); }
                 else
                 {
-                    Directory.CreateDirectory(ResultDirectory); string file = Path.Combine(ResultDirectory, "USART_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".bin");
-                    Receiver.StartRecording(file); Log("开始原始字节记录：" + file);
+                    string path = StagedUsartCapture.NewPath(StagingDirectory, true);
+                    Receiver.StartRecording(path); Log("开始录波，结束后加入暂存：" + Path.GetFileName(path));
                 }
             }
             catch (Exception ex) { ShowError(ex); }
@@ -287,25 +289,20 @@ namespace PhaseCurrentHost
                     var timing = SelectRecordingTime(dlg.FileName); if (timing != null) StartReplayFile(dlg.FileName, timing);
                 } catch (Exception ex) { ShowError(ex); }
         }
-        async Task ExportCache()
-        {
-            using (var dlg = new SaveFileDialog { Filter = "CSV 数据|*.csv", FileName = "USART_cache_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".csv" })
-                if (dlg.ShowDialog(this) == DialogResult.OK)
-                {
-                    CurrentSample[] data = Receiver.AllCacheSnapshot();
-                    try { await Task.Run(delegate { using (var w = new StreamWriter(dlg.FileName, false, new UTF8Encoding(true))) { CsvData.WriteSnapshot(w, data); } }); Log("已导出缓存 " + data.Length + " 组：" + dlg.FileName); }
-                    catch (Exception ex) { ShowError(ex); }
-                }
-        }
         async Task ConvertRecording()
         {
             string input, output; double rate = (double)sampleRate.Value; TimerTimeSettings timing;
-            using (var dlg = new OpenFileDialog { Filter = "原始二进制记录|*.bin" }) { if (dlg.ShowDialog(this) != DialogResult.OK) return; input = dlg.FileName; }
+            using (var dlg = new OpenFileDialog { Filter = "USART 录波|*.csv;*.bin|USART CSV|*.csv|原始二进制录波|*.bin" })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                input = dlg.FileName;
+            }
             if (Receiver.Stats().Recording && string.Equals(input, Receiver.Stats().RecordingPath, StringComparison.OrdinalIgnoreCase)) { MessageBox.Show(this, "请先结束该文件的记录。"); return; }
+            if (!StagedUsartCapture.IsBinary(input)) { await SaveCsvCapture(input, true); return; }
             try { timing = SelectRecordingTime(input); if (timing == null) return; } catch (Exception ex) { ShowError(ex); return; }
             using (var dlg = new SaveFileDialog { Filter = "CSV 数据|*.csv", FileName = Path.GetFileNameWithoutExtension(input) + ".csv" }) { if (dlg.ShowDialog(this) != DialogResult.OK) return; output = dlg.FileName; }
             // CreateNew protects existing evidence; choose a new output name.
-            try { var parsed = await Task.Run(delegate { return CsvData.ConvertBin(input, output, rate, timing); }); Log("BIN 转换完成：" + parsed.Samples + " 组，CRC 错误 " + parsed.CrcErrors + "，名义 " + rate + " 组/s，TIMER 校正" + (timing.Enabled ? "开启。" : "关闭。")); }
+            try { var parsed = await Task.Run(delegate { return CsvData.ConvertBin(input, output, rate, timing); }); Log("BIN 转换完成：" + parsed.Samples + " 组，无效或不完整帧 " + parsed.InvalidPayloads + "，名义 " + rate + " 组/s，TIMER 校正" + (timing.Enabled ? "开启。" : "关闭。")); }
             catch (Exception ex) { ShowError(ex); }
         }
         public void SaveVerificationReport(string path)
@@ -327,7 +324,7 @@ namespace PhaseCurrentHost
                 if (SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile) baud.Text = WireProtocol.DefaultBaudRate.ToString(CultureInfo.InvariantCulture);
                 previousSourceSelection = source.SelectedIndex;
             }
-            source.Enabled = baud.Enabled = sampleRate.Enabled = !locked;
+            source.Enabled = baud.Enabled = sampleRate.Enabled = cacheSeconds.Enabled = !locked;
             connect.Enabled = !busy && !closing;
             connect.Text = busy ? "处理中…" : s.Running ? "断开连接" : "连接";
             bool logic = SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile;
@@ -346,22 +343,24 @@ namespace PhaseCurrentHost
             modeNote.Text = (logic
                 ? "DSLogic D0..D15 接板端 TX，共地。\n采集时关闭占用设备的 DSView。\n门限 " + DslogicSettings.ThresholdText + "，UART 8N1。\n\n"
                 : "板端 TX 接串口 RX，共地。\nUART 8N1，无校验、无流控。\n连接前关闭占用 COM 的软件。\n\n") +
-                "按有效帧头识别 CH 数量。\n通道顺序对应固件数组下标。\n缓存最长 60 秒，受内存上限约束。\nBIN 保存收到的串口原始字节。\n录波开关在窗口顶部。";
+                "按 JustFloat 帧尾和数据长度识别 CH 数量。\n通道顺序对应固件数组下标。\n缓存上限按组率和通道数估算。\n录波保存有效采样组为 CSV。\n录波开关在通道曲线工具栏。";
             record.Enabled = s.Running && !busy; record.Text = s.Recording ? "结束录波" : "开始录波";
             bool opening = s.State == "正在连接…" || s.State == "DSLogic USB 连接中";
             ConnectionDot.DotColor = s.Error != null ? MotorHost.UiTheme.Danger : !s.Running ? MotorHost.UiTheme.Muted
                 : opening || busy ? MotorHost.UiTheme.Warning : MotorHost.UiTheme.Success;
             ConnectionDot.Pulse = s.Running && !opening && !busy && s.Error == null;
             ConnectionDot.AccessibleName = s.Error != null ? "USART 接收失败" : !s.Running ? "USART 未连接" : opening ? "USART 正在连接" : "USART 已连接";
+            CheckStagedRecording(s);
             if (previousState != s.State) { Log(s.State + (s.Error == null ? "" : "：" + s.Error)); previousState = s.State; }
             if (s.RecordingError != null && s.RecordingError != previousRecordError) { Log("记录错误：" + s.RecordingError); previousRecordError = s.RecordingError; }
             if (!Visible) return;
             if (Curves.Visible) Curves.RequestRefreshData();
             double now = clock.Elapsed.TotalSeconds;
             if (now - lastStats < .25) return; lastStats = now;
+            if (Curves.Visible) Curves.UpdateTiming(s, (double)sampleRate.Value, (int)cacheSeconds.Value);
             if (tabs.SelectedIndex == 1) UpdateTableColumns(s);
             if (tabs.SelectedIndex == 3) {
-                string text = s.Diagnosis + "\r\n" + s.ProtocolFailure + "\r\n候选头：" + s.HeaderHex + "\r\n诊断日志：" + s.DiagnosticPath +
+                string text = s.Diagnosis + "\r\n" + s.ProtocolFailure + "\r\n诊断日志：" + s.DiagnosticPath +
                     "\r\n会话平均：" + (s.AverageBytesPerSecond / 1000).ToString("F1") + " kB/s、" + s.AverageSamplesPerSecond.ToString("F0") + " 组/s" +
                     "\r\n按当前编码估算 " + (s.ExpectedBytesPerSecond / 1000).ToString("F1") + " kB/s，线路占用 " + (s.LogicInput ? s.DecodeLineUsagePercent : s.LineUsagePercent).ToString("F1") + "%" +
                     "\r\n" + (s.DiagnosticError == null ? "下方为最近 512 字节 HEX / ASCII。" : s.DiagnosticError);
@@ -375,9 +374,9 @@ namespace PhaseCurrentHost
             recordStatus.ForeColor = s.RecordDropped > 0 || s.RecordingError != null ? Color.Firebrick : Color.FromArgb(90, 110, 130);
             double elapsed = Math.Max(.001, now - previousTime), kb = (s.Bytes - previousBytes) / elapsed / 1000, hz = (s.Samples - previousSamples) / elapsed;
             previousTime = now; previousBytes = s.Bytes; previousSamples = s.Samples;
-            string age = double.IsInfinity(s.LastValidAge) ? "尚无 CRC 通过块" : "最后 CRC 通过块 " + s.LastValidAge.ToString("F2") + " s 前";
+            string age = double.IsInfinity(s.LastValidAge) ? "尚无有效帧" : "最后有效帧距今 " + s.LastValidAge.ToString("F2") + " s 前";
             status.Text = s.Bytes > 0 && s.Blocks == 0 ? s.Diagnosis + "  |  " + kb.ToString("F1") + " kB/s  |  请查看“原始接收 / 诊断”" :
-                s.State + "  |  " + kb.ToString("F1") + " kB/s · " + hz.ToString("F0") + " 组/s  |  " + age + "  |  CRC 错 " + s.CrcErrors + " · 缺失 " + s.Missing + (s.Recording ? "  |  ● 录波中" : "") + " · 只接收";
+                s.State + "  |  " + kb.ToString("F1") + " kB/s · " + hz.ToString("F0") + " 组/s  |  " + age + "  |  无效帧 " + s.InvalidPayloads + (s.Recording ? "  |  ● 录波中" : "") + " · 只接收";
             if (tabs.SelectedIndex == 1 && !freezeTable.Checked)
             { rows = Receiver.RecentFrame((FrameKind)tableFrame.SelectedIndex, 512); table.RowCount = rows.Length; table.Invalidate(); if (rows.Length > 0 && tabs.SelectedIndex == 1) table.FirstDisplayedScrollingRowIndex = Math.Max(0, rows.Length - Math.Max(1, table.DisplayedRowCount(false))); }
         }
@@ -406,10 +405,12 @@ namespace PhaseCurrentHost
             if (shutdown != null) return shutdown;
             closing = true; timer.Stop(); Enabled = false;
             Task pending = receiverOperation;
-            shutdown = Task.Run(async delegate {
+            Task pendingSnapshot = snapshotOperation;
+            Task stopReceiver = Task.Run(async delegate {
                 try { await pending.ConfigureAwait(false); }
                 finally { Receiver.Stop(); }
             });
+            shutdown = Task.WhenAll(stopReceiver, pendingSnapshot);
             return shutdown;
         }
         public bool UsesSerialPort(string port)

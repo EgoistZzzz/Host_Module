@@ -23,9 +23,10 @@ namespace PhaseCurrentHost
         {
             s.Set("usart.source", source.SelectedIndex); s.Set("usart.port", ports.Text); s.Set("usart.baud", baud.Text);
             s.Set("usart.sample", sampleRate.Value); s.Set("usart.logicChannel", logicChannel.Value);
+            s.Set("usart.cacheSeconds", cacheSeconds.Value);
             s.Set("usart.logicRate", logicRate.SelectedIndex); s.Set("usart.invert", logicInvert.Checked);
             s.Set("usart.tab", tabs.SelectedIndex); s.Set("usart.frame", tableFrame.SelectedIndex); s.Set("usart.freeze", freezeTable.Checked);
-            s.Set("timer.enabled", timeSettings.Enabled); s.Set("timer.channel", timeSettings.Channel); s.Set("timer.clock", timeSettings.ClockHz);
+            s.Set("timer.protocol", "JustFloat"); s.Set("timer.enabled", timeSettings.Enabled); s.Set("timer.channel", timeSettings.Channel); s.Set("timer.clock", timeSettings.ClockHz);
             s.Set("timer.max", timeSettings.MaxCount); s.Set("timer.down", timeSettings.CountDown);
             SaveBaud(s, "baud.live.", liveBaudSettings); SaveBaud(s, "baud.file.", fileBaudSettings);
             Curves.SaveLayout(s);
@@ -36,10 +37,11 @@ namespace PhaseCurrentHost
             ports.Text = s.Text("usart.port", ports.Text);
             int speed = s.Int("usart.baud", WireProtocol.DefaultBaudRate, 1200, WireProtocol.MaximumBaudRate); baud.Text = speed.ToString();
             sampleRate.Value = s.Int("usart.sample", (int)sampleRate.Value, (int)sampleRate.Minimum, (int)sampleRate.Maximum);
+            cacheSeconds.Value = s.Int("usart.cacheSeconds", CurrentHistory.DefaultRetentionSeconds, (int)cacheSeconds.Minimum, (int)cacheSeconds.Maximum);
             logicChannel.Value = s.Int("usart.logicChannel", (int)logicChannel.Value, 0, 15);
             logicRate.SelectedIndex = s.Int("usart.logicRate", logicRate.SelectedIndex, 0, logicRate.Items.Count - 1);
             logicInvert.Checked = s.Bool("usart.invert", logicInvert.Checked);
-            var timing = timeSettings.Copy(); timing.Enabled = s.Bool("timer.enabled", timing.Enabled);
+            var timing = timeSettings.Copy(); timing.Enabled = s.Text("timer.protocol", "") == "JustFloat" && s.Bool("timer.enabled", false);
             timing.Channel = s.Int("timer.channel", timing.Channel, 0, 63);
             timing.ClockHz = s.Number("timer.clock", timing.ClockHz, 1, 2000000000);
             timing.MaxCount = s.Int("timer.max", timing.MaxCount, 1, 16777215); timing.CountDown = s.Bool("timer.down", timing.CountDown);
