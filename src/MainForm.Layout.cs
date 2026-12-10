@@ -366,7 +366,17 @@ namespace MotorHost
         TableLayoutPanel connectionRoot;
         Control connectionProfile, canBadge, usartBadge;
         PhaseCurrentHost.UsartView.ConnectionStrip canConnection;
+        Action<int> resizeCanConnectionFields;
         bool tallConnectionHub;
+
+        void ResizeConnectionFields(int dpi)
+        {
+            if (resizeCanConnectionFields != null) resizeCanConnectionFields(dpi);
+            previewToggle.SetBounds(DisplayLayout.Pixels(8, dpi), DisplayLayout.Pixels(3, dpi),
+                DisplayLayout.Pixels(150, dpi), DisplayLayout.Pixels(25, dpi));
+            previewToggle.Parent.Padding = new Padding(DisplayLayout.Pixels(12, dpi), DisplayLayout.Pixels(30, dpi),
+                DisplayLayout.Pixels(12, dpi), DisplayLayout.Pixels(4, dpi));
+        }
         int canConnectionHeight, usartConnectionHeight;
 
         void ResizeConnectionHub()
@@ -465,6 +475,19 @@ namespace MotorHost
                 workspace.Panel1.SuspendLayout(); leftContent.SuspendLayout();
                 try {
                     if (grid == motionGrid) {
+                        int desired = DisplayLayout.Pixels(136, DeviceDpi);
+                        foreach (Control field in motionGrid.Controls)
+                        {
+                            var caption = field as Label;
+                            if (caption == null || motionGrid.GetColumnSpan(caption) != 1 ||
+                                motionGrid.GetColumn(caption) != 0 || MotionRowHeight(motionGrid.GetRow(caption)) == 0) continue;
+                            int captionWidth = TextRenderer.MeasureText(caption.Text, caption.Font, Size.Empty,
+                                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + DisplayLayout.Pixels(5, DeviceDpi);
+                            desired = Math.Max(desired, captionWidth);
+                        }
+                        int gridWidth = Math.Min(motionGrid.ClientSize.Width, width - card.Padding.Horizontal - scrollbar);
+                        int labelWidth = Math.Min(desired, Math.Max(1, gridWidth - DisplayLayout.Pixels(76, DeviceDpi)));
+                        if (motionGrid.ColumnStyles[0].Width != labelWidth) motionGrid.ColumnStyles[0].Width = labelWidth;
                         for (int row = 0; row < motionGrid.RowCount - 1; row++) motionGrid.RowStyles[row].Height = MotionRowHeight(row);
                     }
                     if (leftContent.RowStyles[0].Height != needed.Width) leftContent.RowStyles[0].Height = needed.Width;
@@ -540,9 +563,13 @@ namespace MotorHost
             connectionType.DropDownStyle = ports.DropDownStyle = ComboBoxStyle.DropDownList;
             connectionType.Items.AddRange(new object[] { "实际适配器", "模拟演示" }); connectionType.SelectedIndex = 0;
             help.SetToolTip(connectionType, "模拟演示不会打开串口或连接硬件。");
-            connectionType.Width = 160; strip.Controls.Add(PhaseCurrentHost.UsartView.FlowChoice(connectionType));
+            connectionType.Width = 160;
+            var adapterChoice = PhaseCurrentHost.UsartView.FlowChoice(connectionType);
+            strip.Controls.Add(adapterChoice);
             var serial = new FlowLayoutPanel { Size = new Size(206, 34), WrapContents = false, Margin = Padding.Empty };
-            ports.Width = 112; serial.Controls.Add(PhaseCurrentHost.UsartView.FlowChoice(ports)); strip.Controls.Add(serial);
+            ports.Width = 112;
+            var portChoice = PhaseCurrentHost.UsartView.FlowChoice(ports);
+            serial.Controls.Add(portChoice); strip.Controls.Add(serial);
             refresh.Text = "刷新"; UiButton.ToolbarSize(refresh); refresh.Click += delegate { RefreshPorts(); }; serial.Controls.Add(refresh);
             jointId.Minimum = 1; jointId.Maximum = 255; jointId.Value = 1;
             var detail = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -581,6 +608,21 @@ namespace MotorHost
                 if (detail.MaximumSize != maximum) detail.MaximumSize = maximum;
             };
             strip.SizeChanged += delegate { fitDetail(); };
+            resizeCanConnectionFields = delegate(int dpi)
+            {
+                strip.SuspendLayout(); serial.SuspendLayout(); detail.SuspendLayout();
+                try
+                {
+                    PhaseCurrentHost.UsartView.SizeField(adapterChoice, 160, dpi);
+                    PhaseCurrentHost.UsartView.SizeField(portChoice, 112, dpi);
+                    foreach (Button button in new[] { refresh, query, controlPanelButton, connect })
+                        UiButton.ResizeToolbar(button, dpi);
+                    serial.Size = new Size(portChoice.Width + portChoice.Margin.Horizontal + refresh.Width + refresh.Margin.Horizontal,
+                        DisplayLayout.Pixels(34, dpi));
+                    fitDetail();
+                }
+                finally { detail.ResumeLayout(); serial.ResumeLayout(); strip.ResumeLayout(); }
+            };
             ButtonStyle(globalStop, "停止并禁能\r\nEsc", UiTheme.Danger);
             globalStop.Click += delegate { RequestStop(); };
             hub.Controls.Add(globalStop, 3, 0); hub.SetRowSpan(globalStop, 2);

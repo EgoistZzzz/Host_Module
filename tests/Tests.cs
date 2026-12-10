@@ -250,10 +250,32 @@ public static class HostTests
                 lines.AddRange(parser.Feed("9000\r\n\r\a")); Equal(lines.Count, 3); Equal(lines[0], "d00129000"); Equal(lines[2], "\a");
                 lines = new List<string>(parser.Feed(new string('x', 1200) + "\rd00129000\r")); Equal(lines.Count, 1); Equal(lines[0], "d00129000");
             });
-            Test("one enable only, preflight before enable, periodic motion", delegate {
-                using (var h = new Harness()) { h.Run(); h.Advance(200); Equal(h.Enables, 1); Assert(h.Motions >= 8, "not periodic");
-                    int stop = h.Device.TestTrace.IndexOf("d00121000"), enable = h.Device.TestTrace.IndexOf("d00121001");
-                    Assert(stop >= 0 && enable > stop + 1, "wrong order"); }
+            Test("all CAN FD modes send their first motion 50 ms after one enable acknowledgement", delegate {
+                foreach (MotionMode mode in Enum.GetValues(typeof(MotionMode))) using (var h = new Harness())
+                {
+                    var command = Command(MotorProfile.CiH408, mode, 1);
+                    var frames = new List<string>();
+                    var times = new List<double>();
+                    h.Session.FrameTraced += delegate(bool tx, CanFrame frame)
+                    {
+                        frames.Add((tx ? "TX " : "RX ") + frame.ToSlcan());
+                        times.Add(h.Now);
+                    };
+                    h.Session.Start(command, h.Now);
+                    h.Advance(80);
+                    Equal(h.Session.State, SessionState.Running);
+                    Equal(frames[0], "TX d00121000");
+                    Equal(frames[1], "RX d00129000");
+                    Equal(frames[2], "TX d001117");
+                    Assert(frames[3].StartsWith("RX d001A80"), "missing preflight status");
+                    Equal(frames[4], "TX d00121001");
+                    Equal(frames[5], "RX d00129001");
+                    Equal(frames[6], "TX " + command.Frame(0).ToSlcan());
+                    Equal(times[6] - times[5], 50.0);
+                    h.Advance(200);
+                    Equal(h.Enables, 1);
+                    Assert(h.Session.MotionTxCount >= 8, "not periodic");
+                }
             });
             Test("stop cancels every future motion and repeats disable", delegate {
                 using (var h = new Harness()) { h.Run(); int motions = h.Motions; h.Session.Stop(1, "test", h.Now, false); h.Advance(600);
@@ -264,13 +286,60 @@ public static class HostTests
                 using (var h = new Harness()) { h.Device.DropStopAck = true; h.Session.Start(Speed(1, 5), h.Now); h.Advance(1200); Equal(h.Enables, 0); Equal(h.Motions, 0); }
             });
             Test("missing preflight status prevents enable", delegate {
-                using (var h = new Harness()) { h.Device.DropStatus = true; h.Session.Start(Speed(1, 5), h.Now); h.Advance(1200); Equal(h.Enables, 0); Equal(h.Motions, 1); }
+                using (var h = new Harness()) { h.Device.DropStatus = true; h.Session.Start(Speed(1, 5), h.Now); h.Advance(1200); Equal(h.Enables, 0); Equal(h.Motions, 0); }
             });
             Test("faulted preflight prevents enable", delegate {
-                using (var h = new Harness()) { h.Device.FaultCode = 0x200; h.Session.Start(Speed(1, 5), h.Now); h.Advance(250); Equal(h.Enables, 0); Equal(h.Session.State, SessionState.Idle); }
+                using (var h = new Harness()) { h.Device.FaultCode = 0x200; h.Session.Start(Speed(1, 5), h.Now); h.Advance(250); Equal(h.Enables, 0); Equal(h.Motions, 0); Equal(h.Session.State, SessionState.Idle); }
             });
             Test("missing enable acknowledgement cancels start without retry", delegate {
-                using (var h = new Harness()) { h.Device.DropEnableAck = true; h.Session.Start(Speed(1, 5), h.Now); h.Advance(300); Equal(h.Enables, 1); Equal(h.Motions, 1); Equal(h.Session.State, SessionState.Idle); }
+                using (var h = new Harness()) { h.Device.DropEnableAck = true; h.Session.Start(Speed(1, 5), h.Now); h.Advance(300); Equal(h.Enables, 1); Equal(h.Motions, 0); Equal(h.Session.State, SessionState.Idle); }
+            });
+            Test("fault arriving after enable acknowledgement cancels the first motion", delegate {
+                using (var h = new Harness())
+                {
+                    h.Session.Start(Speed(1, 0), h.Now);
+                    h.Advance(24);
+                    Equal(h.Session.State, SessionState.Enabling);
+                    var status = new byte[16]; status[0] = 0x80; status[1] = 0x10; status[2] = 0x20;
+                    h.Device.Inject(new CanFrame(1, status, true, false));
+                    h.Advance(120);
+                    Equal(h.Session.State, SessionState.Idle);
+                    Equal(h.Enables, 1);
+                    Equal(h.Motions, 0);
+                }
+            });
+            Test("enabled mode before motion feedback cannot extend the feedback timeout", delegate {
+                using (var h = new Harness())
+                {
+                    h.Session.Start(Speed(1, 0), h.Now);
+                    h.Advance(24);
+                    h.Device.DropStatus = true;
+                    h.Advance(50);
+                    double firstMotionAt = h.Now;
+                    Equal(h.Session.State, SessionState.Running);
+                    Equal(h.Motions, 1);
+                    var status = new byte[16]; status[0] = 0x80; status[1] = 0x10;
+                    for (int i = 0; i < 4; i++)
+                    {
+                        h.Device.Inject(new CanFrame(1, status, true, false));
+                        h.Advance(20);
+                        Equal(h.Session.State, SessionState.Running);
+                        Equal(h.Session.LastFeedbackAt, firstMotionAt);
+                    }
+                    h.Advance(2);
+                    Equal(h.Session.State, SessionState.Stopping);
+                }
+            });
+            Test("motion-mode feedback closes the initial enabled-mode transition", delegate {
+                using (var h = new Harness())
+                {
+                    h.Run();
+                    Equal(h.Session.LastFeedback.Mode, 4);
+                    var status = new byte[16]; status[0] = 0x80; status[1] = 0x10;
+                    h.Device.Inject(new CanFrame(1, status, true, false));
+                    h.Advance(2);
+                    Equal(h.Session.State, SessionState.Stopping);
+                }
             });
             Test("lost feedback stops an active run", delegate {
                 using (var h = new Harness()) { h.Run(); h.Device.DropStatus = true; h.Advance(220); Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 1); }

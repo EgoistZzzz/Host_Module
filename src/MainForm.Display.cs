@@ -43,8 +43,10 @@ namespace MotorHost
             if (IsDisposed || !IsHandleCreated) return;
             FitToWorkingArea(Screen.FromHandle(Handle).WorkingArea);
             leftLayoutKey = null;
+            ResizeConnectionFields(DeviceDpi);
+            usart.RefreshConnectionLayout(DeviceDpi);
+            curves.ApplyDisplayScale(DeviceDpi);
             ResizeWorkspace();
-            usart.RefreshConnectionLayout();
             ApplyLogTableDpi();
             Invalidate(true);
         }

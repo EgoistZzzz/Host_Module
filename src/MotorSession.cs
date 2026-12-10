@@ -33,8 +33,11 @@ namespace MotorHost
         SlcanFramer framer = new SlcanFramer();
         int jointId = 1, configIndex, stopRemaining;
         byte sequence;
-        double enteredAt, nextAt, lastMotionAt, runUntil;
-        bool stopAck, enableAck, closeAfterStop;
+        const double EnableAckTimeoutMs = 60;
+        const double FirstMotionDelayMs = 50;
+        const int EnabledMode = 1;
+        double enteredAt, nextAt, lastMotionAt, runUntil, enableAckAt;
+        bool stopAck, closeAfterStop, awaitingMotionMode;
         string stopReason;
         SettingCommand pendingSetting;
         bool settingResponded;
@@ -112,7 +115,7 @@ namespace MotorHost
             if (State != SessionState.Idle) throw new InvalidOperationException("请等待连接完成或先停止当前运行。");
             if (command.Profile != connectionSettings.Profile) throw new InvalidOperationException("电机配置与连接不一致，请断开后选择。");
             Active = command; jointId = command.JointId; sequence = 0;
-            stopAck = false; enableAck = false; closeAfterStop = false;
+            stopAck = false; closeAfterStop = false;
             if (!connectionSettings.Profile.Fd)
             {
                 LastMotionSent = null;
@@ -247,8 +250,8 @@ namespace MotorHost
                         if (stopAck && now - enteredAt >= 20)
                         {
                             LastFeedback = null;
-                            SetState(SessionState.Preflight, "启动准备：预装目标，检查模式与故障反馈", now);
-                            SendMotion(now);
+                            SetState(SessionState.Preflight, "启动准备：读取设备状态", now);
+                            Send(Protocol.QueryStatus(jointId));
                         }
                         else if (now - enteredAt > 500) Stop(jointId, "未收到停止确认，未发送使能", now, false);
                         break;
@@ -257,11 +260,9 @@ namespace MotorHost
                         {
                             if (!LastFeedback.Finite || LastFeedback.Errors != 0)
                                 Stop(jointId, "反馈异常或设备有故障，未发送使能", now, false);
-                            else if (LastFeedback.Mode != Active.FirmwareMode)
-                                Stop(jointId, "反馈模式不匹配，未发送使能", now, false);
                             else
                             {
-                                enableAck = false;
+                                enableAckAt = double.PositiveInfinity;
                                 SetState(SessionState.Enabling, "使能命令已发送，等待确认", now);
                                 Send(Protocol.Enable(jointId, true));
                             }
@@ -269,14 +270,16 @@ namespace MotorHost
                         else if (now - enteredAt > 500) Stop(jointId, "未收到预检状态，未发送使能", now, false);
                         break;
                     case SessionState.Enabling:
-                        if (enableAck && now - enteredAt >= 10)
+                        if (now - enableAckAt >= FirstMotionDelayMs)
                         {
                             runUntil = Active.DurationSeconds == 0 ? double.PositiveInfinity : now + Active.DurationSeconds * 1000;
                             LastFeedbackAt = now;
+                            awaitingMotionMode = true;
                             SetState(SessionState.Running, "正在发送控制 · " + Active.FrequencyHz + " Hz / " + Active.PeriodMs.ToString("0.##") + " ms", now);
                             SendMotion(now);
                         }
-                        else if (now - enteredAt > 60) Stop(jointId, "使能应答超时，已取消启动", now, false);
+                        else if (double.IsPositiveInfinity(enableAckAt) && now - enteredAt > EnableAckTimeoutMs)
+                            Stop(jointId, "使能应答超时，已取消启动", now, false);
                         break;
                     case SessionState.SettingPreStop:
                         if (!connectionSettings.Profile.Fd) { if (now - enteredAt >= 150) BeginSetting(now); break; }
@@ -387,18 +390,29 @@ namespace MotorHost
             if (frame.Data.Length == 2 && frame.Data[0] == 0x90)
             {
                 if (frame.Data[1] == 0 && (State == SessionState.PreStop || State == SessionState.Stopping || State == SessionState.SettingPreStop)) stopAck = true;
-                if (frame.Data[1] == 1 && State == SessionState.Enabling) enableAck = true;
+                if (frame.Data[1] == 1 && State == SessionState.Enabling &&
+                    double.IsPositiveInfinity(enableAckAt) && now - enteredAt <= EnableAckTimeoutMs)
+                {
+                    enableAckAt = now;
+                    Log("已确认使能，等待 " + FirstMotionDelayMs + " ms 后发送首条控制帧");
+                }
                 return;
             }
             Feedback value = Feedback.Decode(frame, connectionSettings.Profile);
             if (value == null) return;
-            LastFeedback = value; LastFeedbackAt = now;
+            // The first control reply can still report enabled mode while the firmware enters the requested mode.
+            bool enteringMotionMode = State == SessionState.Running && awaitingMotionMode && value.Mode == EnabledMode;
+            LastFeedback = value;
+            if (!enteringMotionMode) LastFeedbackAt = now;
             if (FeedbackReceived != null) FeedbackReceived(value);
             if (State == SessionState.Running || State == SessionState.Enabling)
             {
                 if (!value.Finite || value.Errors != 0) Stop(jointId, "检测到故障或非有限反馈值", now, false);
-                else if (State == SessionState.Running && value.Mode != Active.FirmwareMode)
-                    Stop(jointId, "反馈模式发生变化", now, false);
+                else if (State == SessionState.Running)
+                {
+                    if (value.Mode == Active.FirmwareMode) awaitingMotionMode = false;
+                    else if (!enteringMotionMode) Stop(jointId, "反馈模式发生变化", now, false);
+                }
             }
         }
 

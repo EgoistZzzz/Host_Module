@@ -58,8 +58,28 @@ namespace PhaseCurrentHost
             captureSettingsPopup.Size = new Size(width + captureSettingsPopup.Padding.Horizontal,
                 captureSettingsPanel.Height + captureSettingsPopup.Padding.Vertical);
         }
-        internal void RefreshConnectionLayout()
+        internal void RefreshConnectionLayout(int dpi)
         {
+            ConnectionBar.SuspendLayout(); serialOptions.SuspendLayout(); commonOptions.SuspendLayout(); logicOptions.SuspendLayout();
+            try
+            {
+                SizeField(source.Parent, 160, dpi);
+                SizeField(ports.Parent, 112, dpi);
+                SizeField(baud.Parent, 124, dpi);
+                SizeField(sampleRate.Parent, 124, dpi);
+                SizeField(logicChannelField, 64, dpi);
+                SizeField(logicRate.Parent, 72, dpi);
+                foreach (Label label in new[] { (Label)baudField.Controls[0], (Label)sampleRateField.Controls[0], logicChannelLabel, logicRateLabel })
+                    AlignConnectionLabel(label, label.Font, dpi);
+                int logicMargin = MotorHost.DisplayLayout.Pixels(2, dpi);
+                logicChannelLabel.Margin = logicRateLabel.Margin = new Padding(logicMargin, 0, logicMargin, 0);
+                logicChannelField.Margin = logicRate.Parent.Margin = new Padding(logicMargin);
+                foreach (Button button in new[] { refresh, connect, captureSettings })
+                    MotorHost.UiButton.ResizeToolbar(button, dpi);
+                serialOptions.Size = new Size(OccupiedWidth(ports.Parent) + OccupiedWidth(refresh),
+                    MotorHost.DisplayLayout.Pixels(34, dpi));
+            }
+            finally { logicOptions.ResumeLayout(); commonOptions.ResumeLayout(); serialOptions.ResumeLayout(); ConnectionBar.ResumeLayout(); }
             UpdateConnectionLayout();
             ConnectionBar.PerformLayout();
         }

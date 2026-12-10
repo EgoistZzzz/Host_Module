@@ -156,14 +156,21 @@ namespace PhaseCurrentHost
             Control field = combo != null ? MotorHost.MainForm.EditableChoice(combo) : number != null ? MotorHost.MainForm.NumberField(number) : input;
             SizeField(field, width); group.Controls.Add(field); bar.Controls.Add(group); return group;
         }
-        static void SizeField(Control field, int width)
-        { field.Dock = DockStyle.None; field.Size = new Size(width, 30); field.Margin = new Padding(3, 2, 5, 2); }
-        static void AlignConnectionLabel(Label label, Font font)
+        internal static void SizeField(Control field, int width, int dpi = 96)
+        {
+            field.Dock = DockStyle.None;
+            field.Size = new Size(MotorHost.DisplayLayout.Pixels(width, dpi), MotorHost.DisplayLayout.Pixels(30, dpi));
+            field.Margin = new Padding(MotorHost.DisplayLayout.Pixels(3, dpi), MotorHost.DisplayLayout.Pixels(2, dpi),
+                MotorHost.DisplayLayout.Pixels(5, dpi), MotorHost.DisplayLayout.Pixels(2, dpi));
+        }
+        static void AlignConnectionLabel(Label label, Font font, int dpi = 96)
         {
             label.Font = font;
-            label.AutoSize = false; label.Height = 34;
-            label.Width = TextRenderer.MeasureText(label.Text, label.Font, Size.Empty, TextFormatFlags.NoPadding).Width + 2;
-            label.Margin = new Padding(6, 0, 3, 0); label.TextAlign = ContentAlignment.MiddleLeft;
+            label.AutoSize = false; label.Height = MotorHost.DisplayLayout.Pixels(34, dpi);
+            label.Width = TextRenderer.MeasureText(label.Text, label.Font, Size.Empty, TextFormatFlags.NoPadding).Width +
+                MotorHost.DisplayLayout.Pixels(2, dpi);
+            label.Margin = new Padding(MotorHost.DisplayLayout.Pixels(6, dpi), 0, MotorHost.DisplayLayout.Pixels(3, dpi), 0);
+            label.TextAlign = ContentAlignment.MiddleLeft;
         }
         internal static Panel FlowChoice(ComboBox box)
         {

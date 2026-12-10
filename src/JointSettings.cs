@@ -87,7 +87,7 @@ namespace MotorHost
                 case SettingKind.SetZero: return new CanFrame(JointId, new byte[] { 0x03 }, true, false);
                 case SettingKind.ResetId: return new CanFrame(0, new byte[] { 0x01, 0xD5, 0xA3, 0xF1, 0xE8, 0xC2, 0xB7, 0x34 }, true, false);
                 case SettingKind.QueryVersion: return new CanFrame(VersionIdBase + JointId, new byte[] { 0x01 }, true, false);
-                case SettingKind.QueryStatus: return new CanFrame(JointId, new byte[] { 0x17 }, true, false);
+                case SettingKind.QueryStatus: return Protocol.QueryStatus(JointId);
                 default: return new CanFrame(JointId, new byte[] { 0x04, Kind == SettingKind.FanOn ? (byte)1 : (byte)0 }, true, false);
             }
         }

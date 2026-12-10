@@ -20,6 +20,9 @@ namespace MotorHost
         readonly ToolTip help = new ToolTip();
         readonly Button pause = new MotorHost.UiButton(), clearLabels = new MotorHost.UiButton();
         readonly Label summary = new Label();
+        readonly FlowLayoutPanel toolbar = new FlowLayoutPanel();
+        readonly TableLayoutPanel root = new TableLayoutPanel();
+        readonly Panel windowChoice;
         bool dirty = true;
         MotionMode mode;
         MotorProfile motorProfile = MotorProfile.CiH408;
@@ -64,17 +67,20 @@ namespace MotorHost
         public FeedbackCurveView()
         {
             Dock = DockStyle.Fill; BackColor = Color.White; Margin = new Padding(0);
-            var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(6), Margin = new Padding(0) };
+            root.Dock = DockStyle.Fill; root.ColumnCount = 1; root.RowCount = 3;
+            root.Padding = new Padding(6); root.Margin = Padding.Empty;
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
             Controls.Add(root);
-            var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new Padding(0, 0, 0, 3) };
+            toolbar.Name = "CanCurveToolbar";
+            toolbar.Dock = DockStyle.Fill; toolbar.AutoSize = true; toolbar.WrapContents = true;
+            toolbar.Margin = new Padding(0, 0, 0, 3);
             toolbar.Controls.Add(new Label { Text = "时间", AutoSize = true, Margin = new Padding(0, 5, 4, 0) });
             windows.DropDownStyle = ComboBoxStyle.DropDownList; windows.Width = 78; windows.Margin = new Padding(0, 3, 8, 3);
             windows.Items.AddRange(new object[] { "10 秒", "30 秒", "60 秒" }); windows.SelectedIndex = 1;
             windows.SelectedIndexChanged += delegate { SetTimeRanges(); dirty = true; RefreshPlots(); };
-            var windowChoice = MainForm.Choice(windows); windowChoice.Dock = DockStyle.None; windowChoice.Size = new Size(86, 30);
+            windowChoice = MainForm.Choice(windows); windowChoice.Dock = DockStyle.None; windowChoice.Size = new Size(86, 30);
             windowChoice.Margin = new Padding(0, 0, 4, 2); toolbar.Controls.Add(windowChoice);
             pause.Text = "暂停显示"; pause.Click += delegate { SetPaused(!Paused); }; ToolButton(toolbar, pause);
             var clear = new MotorHost.UiButton { Text = "清空曲线" }; clear.Click += delegate { Clear(); }; ToolButton(toolbar, clear);
@@ -99,8 +105,10 @@ namespace MotorHost
             stack.Dock = DockStyle.Fill; stack.ColumnCount = 1; stack.Margin = new Padding(0);
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); viewport.Controls.Add(stack); root.Controls.Add(viewport, 0, 1);
             viewport.SizeChanged += delegate { ResizePlots(); };
+            summary.Name = "CanCurveSummary";
             summary.Dock = DockStyle.Fill; summary.TextAlign = ContentAlignment.MiddleLeft; summary.AutoEllipsis = true;
-            summary.ForeColor = Color.FromArgb(103, 118, 139); root.Controls.Add(summary, 0, 2);
+            summary.ForeColor = Color.FromArgb(103, 118, 139); summary.Margin = new Padding(3, 0, 3, 0);
+            root.Controls.Add(summary, 0, 2);
             foreach (FeedbackPlot plot in plots)
             {
                 plot.ViewChanged += PlotViewChanged;
@@ -110,6 +118,22 @@ namespace MotorHost
         }
         static void ToolButton(Control parent, Button button)
         { UiButton.ToolbarSize(button, button.Text == "放大绘图区" ? 100 : 80); button.FlatAppearance.BorderColor = UiTheme.Border; parent.Controls.Add(button); }
+        internal void ApplyDisplayScale(int dpi)
+        {
+            root.SuspendLayout(); toolbar.SuspendLayout();
+            try
+            {
+                foreach (Control control in toolbar.Controls)
+                {
+                    var button = control as UiButton;
+                    if (button != null) UiButton.ResizeToolbar(button, dpi, button == expand ? 100 : 80);
+                }
+                windowChoice.Size = new Size(DisplayLayout.Pixels(86, dpi), DisplayLayout.Pixels(30, dpi));
+                root.RowStyles[2].Height = Math.Max(DisplayLayout.Pixels(20, dpi),
+                    summary.Font.Height + DisplayLayout.Pixels(4, dpi));
+            }
+            finally { toolbar.ResumeLayout(); root.ResumeLayout(); }
+        }
         public void SetProfile(MotorProfile profile) { motorProfile = profile; SetMode(mode); }
         public void SetMode(MotionMode value)
         {

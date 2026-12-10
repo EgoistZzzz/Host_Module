@@ -252,6 +252,7 @@ namespace MotorHost
         }
         public static CanFrame Enable(int id, bool enabled)
         { return new CanFrame(id, new byte[] { 0x10, enabled ? (byte)1 : (byte)0 }, true, false); }
+        public static CanFrame QueryStatus(int id) { return new CanFrame(id, new byte[] { 0x17 }, true, false); }
         public static CanFrame QueryId() { return new CanFrame(0, new byte[8], true, false); }
 
         public static bool TryParse(string line, out CanFrame frame)

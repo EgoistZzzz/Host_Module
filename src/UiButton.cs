@@ -17,9 +17,16 @@ namespace MotorHost
         internal static void ToolbarSize(Button button, int width = 80)
         {
             button.AutoSize = false; button.Dock = DockStyle.None;
-            button.Size = new Size(width, 30); button.MinimumSize = Size.Empty;
-            button.Margin = new Padding(3, 2, 3, 2);
+            button.MinimumSize = Size.Empty;
+            ResizeToolbar(button, 96, width);
             button.FlatStyle = FlatStyle.Flat; button.Cursor = Cursors.Hand;
+        }
+
+        internal static void ResizeToolbar(Button button, int dpi, int logicalWidth = 80)
+        {
+            button.Size = new Size(DisplayLayout.Pixels(logicalWidth, dpi), DisplayLayout.Pixels(30, dpi));
+            int x = DisplayLayout.Pixels(3, dpi), y = DisplayLayout.Pixels(2, dpi);
+            button.Margin = new Padding(x, y, x, y);
         }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = pressed = false; Invalidate(); base.OnMouseLeave(e); }

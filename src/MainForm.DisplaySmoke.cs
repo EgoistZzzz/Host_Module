@@ -32,6 +32,54 @@ namespace MotorHost
             finally { Marshal.FreeHGlobal(rect); }
         }
 
+        async Task CheckWideDisplayText(string output, StringBuilder report)
+        {
+            tabs.SelectedIndex = 0;
+            monitorTabs.SelectedIndex = 0;
+            SelectForSmoke(modes, 0);
+            ScopeControl<ComboBox>(usart.ConnectionBar, "UsartBaud").Text = "12000000";
+            await Task.Delay(120);
+            var toolbar = ScopeControl<FlowLayoutPanel>(curves, "CanCurveToolbar");
+            var summary = ScopeControl<Label>(curves, "CanCurveSummary");
+            var baudEditor = ScopeControl<TextBox>(usart.ConnectionBar, "UsartBaudEditor");
+            // Reproduce controls retaining their original 96-DPI widths on startup.
+            foreach (Control tool in toolbar.Controls)
+                if (tool is UiButton) tool.Size = new Size(80, 30);
+            controlPanelButton.Size = new Size(80, 30);
+            baudEditor.Parent.Width = 124;
+            motionGrid.ColumnStyles[0].Width = 136;
+            ((TableLayoutPanel)summary.Parent).RowStyles[2].Height = 18;
+
+            RefreshDisplayLayout();
+            await Task.Delay(150);
+
+            int dpi = DeviceDpi;
+            foreach (Control tool in toolbar.Controls)
+            {
+                if (!(tool is UiButton)) continue;
+                Size text = TextRenderer.MeasureText(tool.Text, tool.Font);
+                ModuleCheck(tool.Width >= DisplayLayout.Pixels(80, dpi) && tool.Width > text.Width &&
+                    tool.Height > text.Height, "曲线按钮文字被裁切 " + tool.Text + " " + tool.Size + "/" + text);
+            }
+            ModuleCheck(controlPanelButton.Width >= DisplayLayout.Pixels(80, dpi) &&
+                controlPanelButton.Width > TextRenderer.MeasureText(controlPanelButton.Text, controlPanelButton.Font).Width,
+                "顶部收起面板按钮文字被裁切");
+            ModuleCheck(baudEditor.Text == "12000000" &&
+                baudEditor.ClientSize.Width > TextRenderer.MeasureText(baudEditor.Text, baudEditor.Font).Width,
+                "12000000 波特率未完整显示");
+            foreach (Control field in motionGrid.Controls)
+            {
+                var label = field as Label;
+                if (label == null || !label.Visible || motionGrid.GetColumnSpan(label) > 1 || motionGrid.GetColumn(label) != 0) continue;
+                Size text = TextRenderer.MeasureText(label.Text, label.Font);
+                ModuleCheck(label.Width >= text.Width && label.Height >= text.Height, "运动参数名称被裁切 " + label.Text + " " + label.Size + "/" + text);
+            }
+            ModuleCheck(summary.Height > summary.Font.Height && summary.Parent.ClientRectangle.Contains(summary.Bounds),
+                "曲线底部状态行文字被裁切");
+            SaveScreenshot(Path.Combine(output, "wide-150pct-can.png"));
+            report.AppendLine("PASS CAN motion labels, toolbar buttons, baud and curve status at 150% after startup size mismatch");
+        }
+
         internal async Task RunDisplayUiSmoke(string output)
         {
             var report = new StringBuilder();
@@ -80,6 +128,12 @@ namespace MotorHost
                     "模拟 DPI 切换后停止按钮越过窗口边界 " + dpi);
                 ModuleCheck(workspace.SplitterDistance >= workspace.Panel1MinSize &&
                     workspace.Width - workspace.SplitterWidth - workspace.SplitterDistance >= workspace.Panel2MinSize, "DPI 切换后分栏无效 " + dpi);
+                if (dpi == 144 && work.Width >= 1550)
+                {
+                    await CheckWideDisplayText(output, report);
+                    tabs.SelectedIndex = 1;
+                    monitorTabs.SelectedIndex = 1;
+                }
                 var smallerArea = new Rectangle(work.Location, new Size(Math.Min(work.Width, 1280), Math.Min(work.Height, 720)));
                 FitToWorkingArea(smallerArea);
                 await Task.Delay(100);
