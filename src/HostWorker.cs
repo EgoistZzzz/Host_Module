@@ -14,7 +14,7 @@ namespace MotorHost
         public Feedback Feedback;
         public SettingResult Setting;
         public CanFrame Frame;
-        public MotionCommand Motion;
+        public MotionCommand Motion, MotionReference;
         public TemperatureReading Temperature;
         public bool IsTx;
         public DateTime Timestamp;
@@ -51,7 +51,7 @@ namespace MotorHost
             session.FrameTraced += delegate(bool isTx, CanFrame frame)
             { Events.Enqueue(new HostEvent { Kind = "frame", Frame = frame, IsTx = isTx, Timestamp = DateTime.Now }); };
             session.MotionSent += delegate(MotionCommand command)
-            { Events.Enqueue(new HostEvent { Kind = "sent", Motion = command, HostSeconds = HostTime.Now }); };
+            { Events.Enqueue(new HostEvent { Kind = "sent", Motion = command, MotionReference = session.Active, HostSeconds = HostTime.Now }); };
             session.Notice += delegate(string text) { Publish("notice", text); };
             session.StateChanged += delegate(SessionState state, string text)
             { Events.Enqueue(new HostEvent { Kind = "state", State = state, Text = text, HostSeconds = HostTime.Now }); };

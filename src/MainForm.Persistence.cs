@@ -39,10 +39,9 @@ namespace MotorHost
             s.Set("form.preview", previewExpanded); s.Set("form.logFollow", followLog.Checked);
             SaveChoice(s, "can.protocol", canProtocols); SaveChoice(s, "can.classicFeedback", classicFeedback);
             s.Set("can.softwareSpeed", softwareSpeed.Text); s.Set("can.softwareCurrent", softwareCurrent.Text);
-            s.Set("can.mixedKp", hybridKp.Text); s.Set("can.mixedKd", hybridKd.Text);
-            s.Set("can.mixedSpeed", hybridSpeed.Text); s.Set("can.mixedFeed", hybridFeed.Text); SaveChoice(s, "can.connection", connectionType); s.Set("can.port", ports.Text);
+            SaveChoice(s, "can.connection", connectionType); s.Set("can.port", ports.Text);
             s.Set("can.id", jointId.Text); s.Set("can.newId", newId.Text); SaveChoice(s, "can.mode", modes);
-            s.Set("can.target", target.Text); s.Set("can.speed", speedLimit.Text); s.Set("can.current", currentLimit.Text); s.Set("can.duration", duration.Text);
+            s.Set("can.speed", speedLimit.Text); s.Set("can.current", currentLimit.Text); s.Set("can.duration", duration.Text);
             SaveChoice(s, "can.frequency", frequencies); SaveChoice(s, "can.setting", settings);
             SaveChoice(s, "can.nominal", canNominal); SaveChoice(s, "can.data", canData); SaveChoice(s, "can.serial", canSerial); SaveChoice(s, "can.brs", canBrs);
             s.Set("form.leftTab", tabs.SelectedIndex); s.Set("form.monitorTab", monitorTabs.SelectedIndex);
@@ -54,6 +53,7 @@ namespace MotorHost
                 s.Set(p + "x0", view.X.Minimum); s.Set(p + "x1", view.X.Maximum);
                 s.Set(p + "y0", view.Y.Minimum); s.Set(p + "y1", view.Y.Maximum);
             }
+            SaveWaveSettings(s); SaveMeterSettings(s);
             usart.SaveSettings(s);
         }
         static PlotAxisRange LoadCanRange(SessionSettings s, string p, PlotAxisRange fallback)
@@ -73,14 +73,12 @@ namespace MotorHost
             string[] legacyCurrents = { "150", "86", "25.4", "2.88" };
             softwareSpeed.Text = s.Text("can.softwareSpeed", legacy < 0 ? softwareSpeed.Text : legacySpeeds[legacy]);
             softwareCurrent.Text = s.Text("can.softwareCurrent", legacy < 0 ? softwareCurrent.Text : legacyCurrents[legacy]);
-            hybridKp.Text = s.Text("can.mixedKp", hybridKp.Text); hybridKd.Text = s.Text("can.mixedKd", hybridKd.Text);
-            hybridSpeed.Text = s.Text("can.mixedSpeed", hybridSpeed.Text); hybridFeed.Text = s.Text("can.mixedFeed", hybridFeed.Text);
             LoadChoice(s, "can.connection", connectionType);
             string port = s.Text("can.port", ports.Text);
             if (port.Length > 0 && port.Length <= 32 && !ports.Items.Contains(port)) ports.Items.Add(port);
             ports.Text = port;
             jointId.Text = s.Text("can.id", jointId.Text); newId.Text = s.Text("can.newId", newId.Text);
-            LoadChoice(s, "can.mode", modes); target.Text = s.Text("can.target", target.Text);
+            LoadChoice(s, "can.mode", modes); ResetMotionReferences();
             speedLimit.Text = s.Text("can.speed", speedLimit.Text); currentLimit.Text = s.Text("can.current", currentLimit.Text);
             duration.Text = s.Text("can.duration", duration.Text); LoadChoice(s, "can.frequency", frequencies); LoadChoice(s, "can.setting", settings);
             LoadChoice(s, "can.nominal", canNominal); LoadChoice(s, "can.data", canData); LoadChoice(s, "can.serial", canSerial); LoadChoice(s, "can.brs", canBrs);
@@ -98,6 +96,7 @@ namespace MotorHost
                 view.AutoX = s.Bool(p + "autoX", view.AutoX); view.AutoY = s.Bool(p + "autoY", view.AutoY);
             }
             curves.SetExpanded(s.Bool("canPlot.expanded", false)); if (s.Bool("canPlot.paused", false)) curves.SetPaused(true);
+            LoadWaveSettings(s); LoadMeterSettings(s);
             usart.LoadSettings(s); UpdatePreview(); UpdateControls();
         }
     }

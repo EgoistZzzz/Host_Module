@@ -304,9 +304,9 @@ namespace MotorHost
                     preferredSidebarWidth = DisplayLayout.Scale(workspace.SplitterDistance, DeviceDpi, 96);
             };
             workspace.Panel1.SizeChanged += delegate { ResizeLeftPanels(); };
-            tabs.Dock = DockStyle.Fill; tabs.Margin = new Padding(0, 0, 0, 4); tabs.Padding = new Point(16, 5);
+            tabs.Dock = DockStyle.Fill; tabs.Margin = new Padding(0, 0, 0, 4); tabs.Padding = new Point(8, 5);
             tabs.Appearance = TabAppearance.Normal;
-            leftContent.Controls.Add(tabs, 0, 0); BuildMotionTab(); BuildSettingsTab(); BuildCanSettingsTab(); BuildFeedback(); BuildPreview();
+            leftContent.Controls.Add(tabs, 0, 0); BuildMotionTab(); BuildSettingsTab(); BuildCanSettingsTab(); BuildMeterTab(); BuildFeedback(); BuildPreview();
             curves.SetProfile(SelectedProtocol);
             tabs.SelectedIndexChanged += delegate { UpdatePreview(); };
             BuildMonitoring();
@@ -440,7 +440,7 @@ namespace MotorHost
             int width = workspace.Panel1.ClientSize.Width + (workspace.Panel1.VerticalScroll.Visible ? scrollbar : 0);
             int height = workspace.Panel1.ClientSize.Height;
             string key = width + "|" + height + "|" + tabs.SelectedIndex + "|" + previewExpanded + "|" +
-                DeviceDpi + "|" + inputHint.Text + "|" + preview.Text + "|" + preview.Font.Size + "|" + modes.SelectedIndex;
+                DeviceDpi + "|" + inputHint.Text + "|" + preview.Text + "|" + preview.Font.Size + "|" + modes.SelectedIndex + "|" + waveChoice.SelectedIndex;
             if (key == leftLayoutKey || width < 120 || height < 1) return;
             resizingLeftPanels = true;
             try {
@@ -502,11 +502,14 @@ namespace MotorHost
         float MotionRowHeight(int row)
         {
             float scale = DeviceDpi / 96f;
-            if (row == 2) return modes.SelectedIndex == 1 ? 26 * scale : 0;
+            if (row == 2) return modes.SelectedIndex == 1 && SelectedWave == MotionWaveKind.None ? 26 * scale : 0;
             if (row == 3) return modes.SelectedIndex == 1 ? 30 * scale : 0;
             if (row == 4) return modes.SelectedIndex <= 1 ? 30 * scale : 0;
             if (row >= 5 && row <= 8) return modes.SelectedIndex == 3 ? 30 * scale : 0;
-            return (row == 11 ? 24 : row == 12 ? 34 : row == 13 ? 32 : 30) * scale;
+            if (row == WaveChoiceRow) return WaveSupported ? 30 * scale : 0;
+            if (row == WaveFrequencyRow) return SelectedWave == MotionWaveKind.Sine || SelectedWave == MotionWaveKind.Square ? 30 * scale : 0;
+            if (row >= WaveRiseRow && row <= WaveFallRow) return SelectedWave == MotionWaveKind.Trapezoid ? 30 * scale : 0;
+            return (row == ReferenceStatusRow ? 24 : row == StartMotionRow ? 34 : row == MotionActionsRow ? 32 : 30) * scale;
         }
         // status dot fields for CAN row — updated by UpdateCanDot()
         readonly StatusDot canDot = new StatusDot();
@@ -656,16 +659,14 @@ namespace MotorHost
         {
             var tab = new TabPage("运动控制") { BackColor = UiTheme.AppBackground, Padding = new Padding(0) }; tabs.TabPages.Add(tab);
             var card = Card("控制参数"); card.Margin = new Padding(0); card.Padding = new Padding(12, 30, 12, 6); tab.Controls.Add(card);
-            motionGrid.Dock = DockStyle.Fill; motionGrid.ColumnCount = 2; motionGrid.RowCount = 15;
+            motionGrid.Dock = DockStyle.Fill; motionGrid.ColumnCount = 2; motionGrid.RowCount = MotionHintRow + 1;
             motionGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 136)); motionGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            for (int i = 0; i < 11; i++) motionGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, i == 2 ? 26 : 30));
-            motionGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
-            motionGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 34)); motionGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+            for (int i = 0; i < MotionHintRow; i++) motionGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
             motionGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             modes.DropDownStyle = ComboBoxStyle.DropDownList; modes.Items.AddRange(new object[] { "速度模式", "位置模式", "电流模式", "力位混合模式" }); modes.SelectedIndex = 0;
             motionGrid.Controls.Add(LabelFor("控制模式"), 0, 0); motionGrid.Controls.Add(Choice(modes), 1, 0);
             targetLabel.Dock = DockStyle.Fill; targetLabel.Margin = Padding.Empty; targetLabel.TextAlign = ContentAlignment.MiddleLeft; targetLabel.AutoEllipsis = true;
-            motionGrid.Controls.Add(targetLabel, 0, 1); motionGrid.Controls.Add(Edit(target, "1"), 1, 1);
+            motionGrid.Controls.Add(targetLabel, 0, 1); motionGrid.Controls.Add(Edit(target, "0"), 1, 1);
             var copyRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
             copyRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             copyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); copyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
@@ -683,38 +684,40 @@ namespace MotorHost
             motionGrid.Controls.Add(LabelFor("运行时长 (s)"), 0, 9); motionGrid.Controls.Add(Edit(duration, "0"), 1, 9); help.SetToolTip(duration, "0 表示持续运行，最大 3600 秒。");
             frequencies.DropDownStyle = ComboBoxStyle.DropDownList; frequencies.Items.AddRange(new object[] { "20 Hz", "25 Hz", "50 Hz", "100 Hz", "200 Hz" }); frequencies.SelectedIndex = 2;
             motionGrid.Controls.Add(LabelFor("发送频率"), 0, 10); motionGrid.Controls.Add(Choice(frequencies), 1, 10);
+            BuildWaveFields();
             referenceStatus.Text = "运行中按 Enter 应用新目标";
             referenceStatus.Dock = DockStyle.Fill; referenceStatus.TextAlign = ContentAlignment.MiddleLeft;
             referenceStatus.AutoEllipsis = true; referenceStatus.ForeColor = UiTheme.Accent;
-            motionGrid.Controls.Add(referenceStatus, 0, 11); motionGrid.SetColumnSpan(referenceStatus, 2);
+            motionGrid.Controls.Add(referenceStatus, 0, ReferenceStatusRow); motionGrid.SetColumnSpan(referenceStatus, 2);
             foreach (TextBox input in new TextBox[] { target, speedLimit, currentLimit, hybridKp, hybridKd, hybridSpeed, hybridFeed })
                 help.SetToolTip(input, "运行中按 Enter 应用当前目标和限幅，也可点击应用新目标。编辑数值不会自动发送，空闲时需点击开始发送。");
-            ButtonStyle(start, "开始发送 · 自动使能", UiTheme.Accent); start.Click += delegate { StartClick(); }; motionGrid.Controls.Add(start, 0, 12); motionGrid.SetColumnSpan(start, 2);
+            ButtonStyle(start, "开始发送 · 自动使能", UiTheme.Accent); start.Click += delegate { StartClick(); }; motionGrid.Controls.Add(start, 0, StartMotionRow); motionGrid.SetColumnSpan(start, 2);
             var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
             actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             ButtonStyle(apply, "应用新目标", UiTheme.NeutralDark); ButtonStyle(stop, "停止并禁能", UiTheme.Danger);
             apply.Click += delegate { ApplyClick(); }; stop.Click += delegate { RequestStop(); }; actions.Controls.Add(apply, 0, 0); actions.Controls.Add(stop, 1, 0);
-            motionGrid.Controls.Add(actions, 0, 13); motionGrid.SetColumnSpan(actions, 2);
-            inputHint.Dock = DockStyle.Fill; inputHint.ForeColor = UiTheme.Muted; inputHint.Margin = Padding.Empty; inputHint.Padding = new Padding(0, 4, 0, 0); motionGrid.Controls.Add(inputHint, 0, 14); motionGrid.SetColumnSpan(inputHint, 2); card.Controls.Add(motionGrid);
+            motionGrid.Controls.Add(actions, 0, MotionActionsRow); motionGrid.SetColumnSpan(actions, 2);
+            inputHint.Dock = DockStyle.Fill; inputHint.ForeColor = UiTheme.Muted; inputHint.Margin = Padding.Empty; inputHint.Padding = new Padding(0, 4, 0, 0); motionGrid.Controls.Add(inputHint, 0, MotionHintRow); motionGrid.SetColumnSpan(inputHint, 2); card.Controls.Add(motionGrid);
             foreach (TextBox box in new TextBox[] { target, speedLimit, currentLimit, hybridKp, hybridKd, hybridSpeed, hybridFeed }) box.TextChanged += delegate { ReferenceEdited(); };
             foreach (ReferenceTextBox box in new ReferenceTextBox[] { target, speedLimit, currentLimit, hybridKp, hybridKd, hybridSpeed, hybridFeed }) box.ApplyRequested += delegate { EnterReference(); };
             duration.TextChanged += delegate { UpdatePreview(); };
             frequencies.SelectedIndexChanged += delegate { UpdatePreview(); };
-            modes.SelectedIndexChanged += delegate { curves.SetMode((MotionMode)modes.SelectedIndex); target.Text = modes.SelectedIndex == 0 ? "1" : modes.SelectedIndex == 2 ? "0.1" : "0"; UpdatePreview(); UpdateControls(); ShowSentReference(); };
+            modes.SelectedIndexChanged += delegate {
+                UpdateWaveChoices(); curves.SetMode((MotionMode)modes.SelectedIndex);
+                ResetMotionReferences();
+                UpdatePreview(); UpdateControls(); ShowSentReference();
+            };
             UpdateModeRows();
         }
         void UpdateModeRows()
         {
-            if (motionGrid.RowStyles.Count < 10) return;
-            if (lastModeRows == modes.SelectedIndex) return;
-            lastModeRows = modes.SelectedIndex;
-            for (int row = 2; row <= 8; row++)
-            {
-                motionGrid.RowStyles[row].Height = MotionRowHeight(row);
-                bool visible = motionGrid.RowStyles[row].Height > 0;
-                foreach (Control child in motionGrid.Controls) if (motionGrid.GetRow(child) == row) child.Visible = visible;
-            }
+            if (motionGrid.RowStyles.Count <= MotionHintRow) return;
+            if (lastModeRows == modes.SelectedIndex && lastWaveRows == waveChoice.SelectedIndex) return;
+            lastModeRows = modes.SelectedIndex; lastWaveRows = waveChoice.SelectedIndex;
+            for (int row = 0; row < MotionHintRow; row++) motionGrid.RowStyles[row].Height = MotionRowHeight(row);
+            foreach (Control child in motionGrid.Controls)
+                child.Visible = motionGrid.RowStyles[motionGrid.GetRow(child)].Height > 0;
         }
         void BuildSettingsTab()
         {

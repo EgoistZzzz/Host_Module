@@ -7,6 +7,12 @@ namespace MotorHost
 {
     public sealed partial class MainForm
     {
+        static bool HasZeroMotionReferences(MotionCommand command)
+        {
+            return command.Target == 0 && command.Kp == 0 && command.Kd == 0 &&
+                command.HybridSpeed == 0 && command.FeedForward == 0;
+        }
+
         async Task VerifyProtocolChoicesForSmoke(string directory)
         {
             if (state != SessionState.Disconnected || canProtocols.Items.Count != 2)
@@ -53,7 +59,8 @@ namespace MotorHost
                 for (int mode = 0; mode < 4; mode++)
                 {
                     SelectForSmoke(modes, mode);
-                    target.Text = mode == 2 ? "0.1" : "1";
+                    if (!HasZeroMotionReferences(ReadCommand()))
+                        throw new Exception("切换模式后默认运动参考不为零。");
                     if (profile.Fd && mode == 3)
                     {
                         hybridKd.Text = "0.003";
@@ -61,11 +68,13 @@ namespace MotorHost
                         await Task.Delay(100);
                         if (state != SessionState.Idle || !preview.Text.Contains("KD 0.003") || !inputHint.Text.Contains("0 和 0.1"))
                             throw new Exception("不可编码的 CiH408 KD 应在界面提示且不能启动发送。");
-                        hybridKd.Text = "0.1";
+                        hybridKd.Text = "0";
                     }
                     int before = StatusCount, scopeBefore = canFeedback.Count;
                     StartClick();
                     await WaitFor(delegate { return state == SessionState.Running && StatusCount >= before + 4; }, "协议控制启动失败");
+                    if (lastSentMotion == null || lastSentMotion.Mode != (MotionMode)mode || !HasZeroMotionReferences(lastSentMotion))
+                        throw new Exception("默认运动帧发送了非零参考。");
                     if (lastFeedback == null || lastFeedback.Profile != profile || (!profile.Fd && lastFeedback.Mode != -1) ||
                         (profile.PlanetaryFeedback && !lastFeedback.HasTemperature))
                         throw new Exception("反馈未使用选择的协议布局。");
@@ -78,8 +87,10 @@ namespace MotorHost
                             if (curves.GetPlot(channel).Samples.Length == 0)
                                 throw new Exception("力位混合的三条实时反馈曲线应绘出采样点。");
                         hybridKp.Text = "10";
+                        if (profile.Fd) hybridKd.Text = "0.1";
                         PressEnterForSmoke(hybridKp);
-                        await WaitFor(delegate { return lastSentMotion != null && lastSentMotion.Kp == 10; }, "按回车未提交混合参考");
+                        await WaitFor(delegate { return lastSentMotion != null && lastSentMotion.Kp == 10 &&
+                            lastSentMotion.Kd == (profile.Fd ? .1f : 0); }, "按回车未提交混合参考");
                         if (profile.Fd)
                         {
                             hybridKd.Text = "0.003";
@@ -109,7 +120,7 @@ namespace MotorHost
             SelectForSmoke(canProtocols, 0);
             SelectForSmoke(modes, 0);
             File.WriteAllText(Path.Combine(directory, "can-protocols-ui.txt"),
-                "PASS: migration of four legacy model settings, two protocols, both E V1.2 feedback layouts, four modes, hybrid samples on three live plots and in the CAN scope, Enter on hybrid reference, CiH408 KD precision and rejection while idle/running, software limit lock, read-only version/status queries, and narrow hybrid preview. No physical port opened.");
+                "PASS: migration of four legacy model settings, two protocols, both E V1.2 feedback layouts, four modes with zero default references verified on wire, hybrid samples on three live plots and in the CAN scope, Enter on hybrid reference, CiH408 KD precision and rejection while idle/running, software limit lock, read-only version/status queries, and narrow hybrid preview. No physical port opened.");
         }
     }
 }

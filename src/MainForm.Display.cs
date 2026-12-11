@@ -46,6 +46,7 @@ namespace MotorHost
             ResizeConnectionFields(DeviceDpi);
             usart.RefreshConnectionLayout(DeviceDpi);
             curves.ApplyDisplayScale(DeviceDpi);
+            UpdateMeterRows();
             ResizeWorkspace();
             ApplyLogTableDpi();
             Invalidate(true);

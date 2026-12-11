@@ -7,21 +7,34 @@ using System.Windows.Forms;
 
 namespace PhaseCurrentHost
 {
+    internal enum ScopeSource { Usart, CanReference, CanFeedback, Meter }
+
     internal struct ScopeChannel : IEquatable<ScopeChannel>
     {
         public readonly FrameKind Kind;
         public readonly int Index;
-        internal readonly bool IsReference;
-        internal readonly bool IsCanFeedback;
-        internal bool IsHostSignal { get { return IsReference || IsCanFeedback; } }
-        public ScopeChannel(FrameKind kind, int index) { Kind = kind; Index = index; IsReference = IsCanFeedback = false; }
-        ScopeChannel(int index, bool feedback) { Kind = FrameKind.Fast; Index = index; IsReference = !feedback; IsCanFeedback = feedback; }
-        internal static ScopeChannel Reference(int index) { return new ScopeChannel(index, false); }
-        internal static ScopeChannel Feedback(int index) { return new ScopeChannel(index, true); }
-        public bool Equals(ScopeChannel other) { return Kind == other.Kind && Index == other.Index && IsReference == other.IsReference && IsCanFeedback == other.IsCanFeedback; }
+        internal readonly ScopeSource Source;
+        internal bool IsReference { get { return Source == ScopeSource.CanReference; } }
+        internal bool IsHostSignal { get { return Source != ScopeSource.Usart; } }
+        public ScopeChannel(FrameKind kind, int index) { Kind = kind; Index = index; Source = ScopeSource.Usart; }
+        internal ScopeChannel(ScopeSource source, int index) { Kind = FrameKind.Fast; Index = index; Source = source; }
+        internal static ScopeChannel Reference(int index) { return new ScopeChannel(ScopeSource.CanReference, index); }
+        internal static ScopeChannel Feedback(int index) { return new ScopeChannel(ScopeSource.CanFeedback, index); }
+        internal static ScopeChannel Meter(int index) { return new ScopeChannel(ScopeSource.Meter, index); }
+        internal static string[] HostNames(ScopeSource source)
+        {
+            switch (source)
+            {
+                case ScopeSource.CanReference: return MotorHost.ReferenceHistory.Names;
+                case ScopeSource.CanFeedback: return MotorHost.CanFeedbackHistory.Names;
+                case ScopeSource.Meter: return MotorHost.TorqueMeterHistory.Names;
+                default: throw new ArgumentException("无效的主机信号来源");
+            }
+        }
+        public bool Equals(ScopeChannel other) { return Kind == other.Kind && Index == other.Index && Source == other.Source; }
         public override bool Equals(object value) { return value is ScopeChannel && Equals((ScopeChannel)value); }
-        public override int GetHashCode() { return ((int)Kind << 8) + Index + (IsReference ? 1024 : IsCanFeedback ? 2048 : 0); }
-        public override string ToString() { return IsReference ? MotorHost.ReferenceHistory.Names[Index] : IsCanFeedback ? MotorHost.CanFeedbackHistory.Names[Index] : "CH" + Index; }
+        public override int GetHashCode() { return ((int)Source << 10) + ((int)Kind << 8) + Index; }
+        public override string ToString() { return IsHostSignal ? HostNames(Source)[Index] : "CH" + Index; }
     }
 
     internal sealed class ScopeSeries

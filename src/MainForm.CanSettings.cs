@@ -117,7 +117,8 @@ namespace MotorHost
             ClearFeedback(); lastSubmitted = null;
             curves.SetProfile(SelectedProtocol);
             PopulateSettingChoices();
-            modes.SelectedIndex = 0; hybridKp.Text = hybridKd.Text = hybridSpeed.Text = hybridFeed.Text = "0"; target.Text = "1"; speedLimit.Text = "1"; currentLimit.Text = "1"; duration.Text = "0";
+            modes.SelectedIndex = 0; ResetMotionReferences();
+            speedLimit.Text = "1"; currentLimit.Text = "1"; duration.Text = "0";
             frequencies.SelectedIndex = Array.IndexOf(new int[] { 20, 25, 50, 100, 200 }, SelectedProtocol.DefaultFrequency);
             ResetCanSettings(); UpdateControls(); UpdatePreview();
             status.Text = SelectedProtocol.Name + " 未连接 · 编辑不会发送";

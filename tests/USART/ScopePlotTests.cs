@@ -28,7 +28,10 @@ public static class ScopePlotTests
             try {
                 var input = new SessionSettings();
                 input.Set("can.motor", 1); input.Set("can.connection", 0); input.Set("can.port", "COM87"); input.Set("can.mode", 1);
-                input.Set("can.target", "3.5"); input.Set("can.duration", "0"); input.Set("canPlot.window", 60);
+                input.Set("can.target", "3.5"); input.Set("can.mixedKp", "10"); input.Set("can.mixedKd", "0.1");
+                input.Set("can.mixedSpeed", "5"); input.Set("can.mixedFeed", "2");
+                input.Set("can.speed", "3"); input.Set("can.current", "2"); input.Set("can.duration", "0");
+                input.Set("canPlot.window", 60);
                 input.Set("usart.source", 1); input.Set("usart.port", "COM89"); input.Set("usart.baud", 12000000); input.Set("usart.sample", 20000);
                 input.Set("usart.cacheSeconds", 120);
                 input.Set("usart.logicChannel", 7); input.Set("usart.invert", true); input.Set("timer.channel", 3); input.Set("timer.clock", 200000000);
@@ -42,7 +45,15 @@ public static class ScopePlotTests
                 input.Save(path); var loaded = SessionSettings.Load(path);
                 using (var form = new MainForm(true)) {
                     form.RestoreSession(loaded); var actual = new SessionSettings(); form.CaptureSession(actual);
-                    Check(actual.Text("can.port", "") == "COM87" && actual.Text("can.target", "") == "3.5", "CAN parameters lost");
+                    Check(actual.Text("can.port", "") == "COM87" && actual.Text("can.speed", "") == "3" &&
+                        actual.Text("can.current", "") == "2", "CAN port or limits lost");
+                    var read = typeof(MainForm).GetMethod("ReadCommand", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    var command = (MotionCommand)read.Invoke(form, null);
+                    Check(command.Mode == MotionMode.Position && command.Target == 0, "restore reused a previous position reference");
+                    loaded.Set("can.mode", 3); form.RestoreSession(loaded);
+                    command = (MotionCommand)read.Invoke(form, null);
+                    Check(command.Mode == MotionMode.Hybrid && command.Target == 0 && command.Kp == 0 && command.Kd == 0 &&
+                        command.HybridSpeed == 0 && command.FeedForward == 0 && !actual.Has("can.target"), "restore reused a previous hybrid reference");
                     Check(actual.Int("usart.logicChannel", 0, 0, 15) == 7 && actual.Bool("usart.invert", false), "USART settings lost");
                     Check(actual.Int("timer.channel", 0, 0, 63) == 3 && actual.Number("baud.live.manual", 0, 0, 50000000) == 11800000, "calibration lost");
                     Check(actual.Int("scope.pages", 0, 0, 50) == 2 && actual.Text("scope.p1.name", "") == "反馈", "pages lost");

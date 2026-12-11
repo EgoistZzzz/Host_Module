@@ -55,7 +55,8 @@ namespace PhaseCurrentHost
             };
             tree.MouseMove += MovePointer;
             tree.MouseUp += delegate { pending = null; };
-            Controls.Add(tree); Controls.Add(heading);
+            Controls.Add(tree); Controls.Add(hostGroups); Controls.Add(heading);
+            SizeChanged += delegate { SizeHostGroups(); };
         }
 
         internal int Count(FrameKind kind) { return kind == FrameKind.Fast ? tree.Nodes.Count : 0; }

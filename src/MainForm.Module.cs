@@ -21,7 +21,7 @@ namespace MotorHost
             Task receiveShutdown = usart.ShutdownAsync();
             Task canShutdown = Task.Run(delegate { worker.Dispose(); });
             SaveSessionSettings();
-            try { await Task.WhenAll(receiveShutdown, canShutdown); }
+            try { await Task.WhenAll(receiveShutdown, canShutdown, StopMeterAsync()); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "关闭接收与记录"); }
             finally { help.Dispose(); moduleCloseReady = true; Close(); }
         }
@@ -277,6 +277,7 @@ namespace MotorHost
             await VerifyUsartConnectionToggle(output);
             await VerifyStagedCaptures(output);
             await VerifyCacheDurationUi(output);
+            await VerifyWaveAndMeterUi(output);
 
             // Closing the outer window also drains an active USART recording.
             usart.StartDemo(); await Task.Delay(180);

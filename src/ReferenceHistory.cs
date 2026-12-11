@@ -99,6 +99,19 @@ namespace MotorHost
             if (active && Append(hostSeconds, new[] { float.NaN, float.NaN, float.NaN, float.NaN, float.NaN }, false)) active = false;
         }
     }
+    internal sealed class TorqueMeterHistory : HostSignalHistory
+    {
+        internal static readonly string[] Names = { "扭矩 (N·m)", "仪表转速 (rpm)", "功率 (kW)" };
+        bool gap = true;
+        internal void Break() { gap = true; }
+        internal override void Clear() { base.Clear(); Break(); }
+        internal void Add(TorqueReading value)
+        {
+            if (Append(value.Seconds, new[] { (float)value.TorqueNm, (float)value.SpeedRpm, (float)value.PowerKw },
+                gap || value.Seconds - Latest > .65)) gap = false;
+        }
+    }
+
     internal sealed class CanFeedbackHistory : HostSignalHistory
     {
         internal static readonly string[] Names = { "角度反馈 (°)", "转速反馈 (rpm)", "Iq 反馈 (A)" };

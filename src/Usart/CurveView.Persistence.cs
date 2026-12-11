@@ -27,7 +27,7 @@ namespace PhaseCurrentHost
                     s.Set(k + "series", chart.Series.Count);
                     for (int n = 0; n < chart.Series.Count; n++) {
                         var line = chart.Series[n]; string q = k + "s" + n + ".";
-                        s.Set(q + "source", line.Signal.IsReference ? 1 : line.Signal.IsCanFeedback ? 2 : 0);
+                        s.Set(q + "source", (int)line.Signal.Source);
                         s.Set(q + "kind", (int)line.Signal.Kind); s.Set(q + "index", line.Signal.Index); s.Set(q + "lane", line.Lane);
                         s.Set(q + "color", line.Color.ToArgb()); s.Set(q + "autoY", line.AutoY);
                         s.Set(q + "y0", line.Y.Minimum); s.Set(q + "y1", line.Y.Maximum);
@@ -65,10 +65,11 @@ namespace PhaseCurrentHost
                     PlotWindow w = null;
                     for (int n = 0; n < nLines; n++) {
                         string q = k + "s" + n + ".";
-                        int source = s.Int(q + "source", 0, 0, 2), index = s.Int(q + "index", -1, 0, 63);
-                        int kind = s.Int(q + "kind", 0, 0, 2);
-                        if (index < 0 || source == 1 && index >= ReferenceHistory.Names.Length || source == 2 && index >= CanFeedbackHistory.Names.Length) continue;
-                        var key = source == 1 ? ScopeChannel.Reference(index) : source == 2 ? ScopeChannel.Feedback(index) : new ScopeChannel((FrameKind)kind, index);
+                        var source = (ScopeSource)s.Int(q + "source", 0, 0, (int)ScopeSource.Meter);
+                        int index = s.Int(q + "index", -1, 0, 63), kind = s.Int(q + "kind", 0, 0, 2);
+                        if (index < 0 || source != ScopeSource.Usart && index >= ScopeChannel.HostNames(source).Length) continue;
+                        if (source == ScopeSource.Meter) Browser.EnableMeter();
+                        var key = source == ScopeSource.Usart ? new ScopeChannel((FrameKind)kind, index) : new ScopeChannel(source, index);
                         int lane = w == null ? -1 : s.Int(q + "lane", w.Chart.GroupCount, 0, 63);
                         if (w != null && lane >= w.Chart.GroupCount) lane = -1;
                         w = BindChannel(key, w, new Point(8, 8), lane, true);

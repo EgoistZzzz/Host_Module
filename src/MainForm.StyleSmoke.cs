@@ -83,7 +83,7 @@ namespace MotorHost
                     SelectForSmoke(modes, mode); await Task.Delay(60);
                     ModuleCheck(leftContent.Height >= workspace.Panel1.ClientSize.Height, "左侧底部留空");
                     ModuleCheck(Math.Abs(motionGrid.RowStyles[0].Height - 30 * DeviceDpi / 96f) < .5 &&
-                        Math.Abs(motionGrid.RowStyles[12].Height - 34 * DeviceDpi / 96f) < .5, "控制区仍有过度拉伸的行距");
+                        Math.Abs(motionGrid.RowStyles[StartMotionRow].Height - 34 * DeviceDpi / 96f) < .5, "控制区仍有过度拉伸的行距");
                     CheckLeftMiddleInputs(this);
                     ModuleCheck(feedbackCard.Parent == leftContent && feedbackCard.Top >= tabs.Bottom &&
                         feedbackCard.Bottom <= preview.Parent.Parent.Top && monitorTabs.Parent == workspace.Panel2 &&

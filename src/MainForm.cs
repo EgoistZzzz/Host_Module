@@ -71,14 +71,15 @@ namespace MotorHost
             StartPosition = FormStartPosition.CenterScreen; KeyPreview = true;
             loggingPreferences = new LoggingPreferences(isolatedLoggingPreferences ? null : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config", "logging.ini"));
             worker = new HostWorker(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs"), loggingPreferences.Can);
-            BuildLayout(); usart.Curves.AttachReferences(sentReferences); usart.Curves.AttachFeedback(canFeedback); RefreshPorts(); UpdatePreview(); UpdateControls();
+            BuildLayout(); usart.Curves.AttachReferences(sentReferences); usart.Curves.AttachFeedback(canFeedback); usart.Curves.AttachMeter(meterHistory); RefreshPorts(); UpdatePreview(); UpdateControls();
             InitializeLoggingSwitches();
             ShowSentReference();
             if (!isolatedLoggingPreferences) InitializeSessionSettings();
-            timer.Interval = 80; timer.Tick += delegate { DrainEvents(); }; timer.Start();
+            timer.Interval = 80; timer.Tick += delegate { DrainEvents(); DrainMeter(); }; timer.Start();
             KeyDown += delegate(object sender, KeyEventArgs e)
             { if (e.KeyCode == Keys.Escape) { RequestStop(); e.Handled = true; } };
             usart.ValidateSerialPort = delegate(string port) {
+                if (MeterUsesPort(port)) return "该 COM 口正用于扭矩功率仪，请为 USART 选择独立端口。";
                 return state != SessionState.Disconnected && connectionType.SelectedIndex == 0 &&
                     string.Equals(ports.Text.Trim(), port.Trim(), StringComparison.OrdinalIgnoreCase) ?
                     "该 COM 口正用于 CAN 适配器，请为 USART 选择独立端口。" : null;
@@ -153,17 +154,24 @@ namespace MotorHost
             return new MotionCommand((int)jointId.Value, mode, reference, speed, current, seconds,
                 profile.Fd ? new int[] { 20, 25, 50, 100, 200 }[frequencies.SelectedIndex] : 200, profile,
                 mixed ? ReadFloat(hybridKp, "KP") : 0, mixed ? ReadFloat(hybridKd, "KD") : 0,
-                mixedSpeed, mixed ? ReadFloat(hybridFeed, "前馈") : 0);
+                mixedSpeed, mixed ? ReadFloat(hybridFeed, "前馈") : 0, ReadWaveform());
         }
+        void ResetMotionReferences()
+        { target.Text = hybridKp.Text = hybridKd.Text = hybridSpeed.Text = hybridFeed.Text = "0"; }
+
         void UpdatePreview()
         {
             UpdateModeRows();
-            targetLabel.Text = modes.SelectedIndex == 0 ? "输出轴转速 (rpm)" : modes.SelectedIndex == 2 ? "目标 Iq 电流 (A)" : "输出轴角度 (°)";
+            targetLabel.Text = SelectedWave != MotionWaveKind.None
+                ? (modes.SelectedIndex == (int)MotionMode.Speed ? "转速幅值 (rpm)" : "角度幅值 (°)")
+                : modes.SelectedIndex == 0 ? "输出轴转速 (rpm)" : modes.SelectedIndex == 2 ? "目标 Iq 电流 (A)" : "输出轴角度 (°)";
             MotorProfile profile = SelectedProtocol;
             inputHint.Text = modes.SelectedIndex == 3
                 ? (profile.Fd ? "混合输出由位置误差、速度误差和前馈共同决定。KP/KD 步进 0.1，前馈为整数。" : "位置和转速会换算为 rad 与 rad/s，前馈单位 Nm。")
                 : modes.SelectedIndex == 1 ? "角度相对零点，范围 ±" + profile.MaxPosition.ToString(CultureInfo.InvariantCulture) + "°。"
                 : modes.SelectedIndex == 2 ? "Iq 目标受软件限流约束。" : "转速和 Iq 上限可在 CAN 设置调整。";
+            if (SelectedWave == MotionWaveKind.Trapezoid) inputHint.Text = "从 0 升至目标，保持后降至 0，完成后停止。";
+            else if (SelectedWave != MotionWaveKind.None) inputHint.Text = "以 0 为中心，在正负幅值间变化。";
             if (!profile.Fd) inputHint.Text += "\r\n5 ms 发送一次；停发后禁能状态未知。";
             inputHint.ForeColor = muted;
             try
@@ -177,8 +185,11 @@ namespace MotorHost
                 else
                 {
                     MotionCommand command = ReadCommand();
-                    CanFrame frame = ReadCanSettings().FormatFrame(command.Frame(0));
-                    preview.Text = command.FrequencyHz + " Hz · " + FramePreview(frame) + (profile.Fd ?
+                    bool varying = command.Waveform.Kind != MotionWaveKind.None;
+                    var first = varying ? command.AtTarget(command.Waveform.ValueAt(command.Target, 0)) : command;
+                    CanFrame frame = ReadCanSettings().FormatFrame(first.Frame(0));
+                    preview.Text = (varying ? WaveNames[(int)command.Waveform.Kind] + " · 首点示例\r\n" : "") +
+                        command.FrequencyHz + " Hz · " + FramePreview(frame) + (profile.Fd ?
                         "\r\n启停 Byte1：0x10\r\nByte2：使能 0x01 / 禁能 0x00\r\n" : "\r\n控制帧直接使能；停止=取消发送\r\n") + SendPreview.CompleteLine(frame);
                 }
                 preview.ForeColor = ink;
@@ -276,6 +287,8 @@ namespace MotorHost
             { MessageBox.Show(this, "没有可用串口。插入适配器后点击刷新，或选择模拟演示。", "连接", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             if (connectionType.SelectedIndex == 0 && usart.UsesSerialPort(ports.Text))
             { MessageBox.Show(this, "该 COM 口正用于 USART 接收，请为 CAN 适配器选择独立端口。", "连接", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            if (connectionType.SelectedIndex == 0 && MeterUsesPort(ports.Text))
+            { MessageBox.Show(this, "该 COM 口正用于扭矩功率仪，请为 CAN 适配器选择独立端口。", "连接", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             ClearFeedback(); StatusCount = 0;
             connect.Enabled = false; state = SessionState.Configuring; UpdateControls();
             worker.Connect(connectionType.SelectedIndex == 1, ports.Text, (int)jointId.Value, ReadCanSettings());
@@ -325,6 +338,8 @@ namespace MotorHost
             jointId.Enabled = offline || idle; modes.Enabled = offline || idle;
             connect.Text = offline ? "连接" : "断开连接"; connect.Enabled = true;
             query.Enabled = idle; start.Enabled = idle && modes.SelectedIndex >= 0; apply.Enabled = running; stop.Enabled = globalStop.Enabled = !offline;
+            waveChoice.Enabled = offline || idle || running;
+            waveFrequency.Enabled = waveRise.Enabled = waveHold.Enabled = waveFall.Enabled = waveChoice.Enabled;
             duration.Enabled = offline || idle;
             frequencies.Enabled = (offline || idle) && SelectedProtocol.Fd;
             target.Enabled = (offline || idle || running) && modes.SelectedIndex >= 0;
@@ -377,7 +392,7 @@ namespace MotorHost
                     if (item.Motion.JointId != (int)jointId.Value) continue;
                     lastSentMotion = item.Motion;
                     sentReferences.Add(item.HostSeconds, item.Motion);
-                    if (awaitingReferenceSend && item.Motion.SameReferences(lastSubmitted))
+                    if (awaitingReferenceSend && item.MotionReference.SameReferences(lastSubmitted))
                     { awaitingReferenceSend = false; ReferenceStatus("新参考已发送"); }
                     ShowSentReference();
                 }
@@ -565,7 +580,7 @@ namespace MotorHost
         void CheckLayout(bool requireFullFrame)
         {
             monitorTabs.SelectedIndex = 1;
-            if (Text != "电机调试上位机 · CAN / USART" || modes.Items.Count != 4 || settings.Items.Count != ProtocolSettings.Length || tabs.TabPages.Count != 3 ||
+            if (Text != "电机调试上位机 · CAN / USART" || modes.Items.Count != 4 || settings.Items.Count != ProtocolSettings.Length || tabs.TabPages.Count != 4 || tabs.TabPages[3].Text != "扭矩仪" ||
                 monitorTabs.TabPages.Count != 3 || monitorTabs.TabPages[2].Text != "USART 数据")
                 throw new Exception("标题或可用功能列表错误");
             if (workspace.SplitterDistance > workspace.Width * .30) throw new Exception("左侧比例过大");

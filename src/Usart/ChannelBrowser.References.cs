@@ -7,9 +7,11 @@ namespace PhaseCurrentHost
 {
     internal sealed partial class ChannelBrowser
     {
-        SignalTree references, feedback;
+        readonly Panel hostGroups = new Panel { Dock = DockStyle.Bottom, AutoScroll = true, Height = 0 };
+        SignalTree references, feedback, meter;
         readonly string[] referenceValues = new string[ReferenceHistory.Names.Length];
         readonly string[] feedbackValues = new string[CanFeedbackHistory.Names.Length];
+        readonly string[] meterValues = new string[TorqueMeterHistory.Names.Length];
         const int HostLabelLeft = 7;
         internal int ReferenceCount { get { return references == null ? 0 : references.Nodes.Count; } }
         internal int FeedbackCount { get { return feedback == null ? 0 : feedback.Nodes.Count; } }
@@ -23,10 +25,26 @@ namespace PhaseCurrentHost
             if (feedback == null) feedback = AddHostSignals("CAN 反馈", "CanFeedbackSignals", CanFeedbackHistory.Names,
                 ScopeChannel.Feedback, feedbackValues, "CAN 实际收到的运动反馈，可拖入图窗；使用电脑接收时刻近似对齐。");
         }
+        internal void EnableMeter()
+        {
+            if (meter == null) meter = AddHostSignals("扭矩功率仪", "TorqueMeterSignals", TorqueMeterHistory.Names,
+                ScopeChannel.Meter, meterValues, "可拖入图窗；按电脑接收时刻近似对齐。");
+            hostGroups.ScrollControlIntoView(meter.Parent);
+        }
+
+        void SizeHostGroups()
+        {
+            int height = 0;
+            foreach (Control group in hostGroups.Controls) height += group.Height;
+            hostGroups.Height = Math.Min(height, Math.Max(0, ClientSize.Height - countLabel.Parent.Height - tree.ItemHeight - Padding.Vertical));
+            hostGroups.AutoScrollMinSize = new Size(0, height);
+        }
+
         SignalTree AddHostSignals(string caption, string name, string[] names, Func<int, ScopeChannel> channel,
             string[] values, string description)
         {
-            var panel = new Panel { Dock = DockStyle.Bottom, Height = (names.Length + 1) * 26 + 6, Padding = new Padding(0, 4, 0, 0) };
+            var panel = new Panel { Dock = DockStyle.Top, Height = (names.Length + 1) * 26 + 6, Padding = new Padding(0, 4, 0, 0) };
+            panel.SizeChanged += delegate { SizeHostGroups(); };
             var title = new Label { Dock = DockStyle.Top, Height = 28, Text = caption, Font = groupFont,
                 TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(6, 0, 0, 0),
                 BackColor = Color.FromArgb(236, 242, 248), ForeColor = Color.FromArgb(44, 64, 84) };
@@ -59,11 +77,14 @@ namespace PhaseCurrentHost
                 else if (pending.HasValue && !dragThreshold.Contains(e.Location)) send(pending.Value);
             };
             signals.MouseUp += delegate { pending = null; };
-            panel.Controls.Add(signals); panel.Controls.Add(title); Controls.Add(panel);
+            panel.Controls.Add(signals); panel.Controls.Add(title); hostGroups.Controls.Add(panel);
+            hostGroups.Controls.SetChildIndex(panel, 0);
+            SizeHostGroups();
             return signals;
         }
         internal void UpdateReferences(CurrentSample? sample) { UpdateSignalValues(references, referenceValues, sample, HostLabelLeft); }
         internal void UpdateFeedback(CurrentSample? sample) { UpdateSignalValues(feedback, feedbackValues, sample, HostLabelLeft); }
+        internal void UpdateMeter(CurrentSample? sample) { UpdateSignalValues(meter, meterValues, sample, HostLabelLeft); }
 
         void DrawHostValue(SignalTree signals, DrawTreeNodeEventArgs e, string[] values)
         {

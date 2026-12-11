@@ -2,6 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
 using MotorHost;
 
 public static class HostTests
@@ -193,10 +197,155 @@ public static class HostTests
         });
     }
 
+    static MotionCommand Wave(MotionMode mode, float peak, MotionWaveform wave, double duration = 0, MotorProfile profile = null)
+    {
+        profile = profile ?? MotorProfile.CiH408;
+        return new MotionCommand(1, mode, peak, 10, 1, duration, profile.DefaultFrequency, profile, waveform: wave);
+    }
+
+    static void TestWaveforms()
+    {
+        Test("waveform options validate allowed modes and sampled rate", delegate {
+            var sine = new MotionWaveform(MotionWaveKind.Sine, 1);
+            Equal(sine.ValueAt(10, 0), 0f);
+            Equal(sine.ValueAt(10, .25), 10f);
+            Equal(sine.ValueAt(10, .75), -10f);
+            var square = new MotionWaveform(MotionWaveKind.Square, 2);
+            Equal(square.ValueAt(10, 0), 10f);
+            Equal(square.ValueAt(10, .25), -10f);
+            Equal(square.ValueAt(10, .5), 10f);
+            Reject(() => Wave(MotionMode.Current, 1, sine));
+            Reject(() => Wave(MotionMode.Position, 1, new MotionWaveform(MotionWaveKind.Trapezoid, rise: 1, hold: 1, fall: 1)));
+            Reject(() => Wave(MotionMode.Speed, 1, new MotionWaveform(MotionWaveKind.Square, 10)));
+            Reject(() => Wave(MotionMode.Speed, 1, new MotionWaveform(MotionWaveKind.Sine, double.NaN)));
+            Reject(() => Wave(MotionMode.Speed, 1, new MotionWaveform(MotionWaveKind.Trapezoid, rise: 0, fall: 1)));
+        });
+        Test("CiH408 waveform starts after enable ACK and apply preserves phase and deadline", delegate {
+            using (var h = new Harness())
+            {
+                var wave = new MotionWaveform(MotionWaveKind.Sine, 1);
+                h.Session.Start(Wave(MotionMode.Position, 30, wave, 1), h.Now);
+                h.Advance(70); Equal(h.Motions, 0);
+                h.Advance(4); Equal(h.Motions, 1); Equal(h.Session.LastMotionSent.Target, 0f);
+                h.Advance(240);
+                Assert(h.Session.LastMotionSent.Target > 29, "sine peak not transmitted");
+                h.Session.Apply(Wave(MotionMode.Position, 15, wave, 5));
+                h.Advance(20);
+                Assert(h.Session.LastMotionSent.Target > 14, "amplitude apply reset the phase");
+                h.Advance(500);
+                Assert(h.Session.LastMotionSent.Target < -14, "negative target was not transmitted");
+                h.Advance(400);
+                Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 1);
+            }
+        });
+        Test("trapezoid sends rising plateau and falling frames then disables", delegate {
+            using (var h = new Harness())
+            {
+                var wave = new MotionWaveform(MotionWaveKind.Trapezoid, rise: .08, hold: .04, fall: .08);
+                var targets = new List<float>();
+                h.Session.MotionSent += value => targets.Add(value.Target);
+                h.Session.Start(Wave(MotionMode.Speed, -4, wave), h.Now);
+                h.Advance(550);
+                Equal(h.Session.State, SessionState.Idle); Equal(h.Enables, 1);
+                Equal(targets[0], 0f); Equal(targets[3], -3f); Equal(targets[4], -4f);
+                Equal(targets[6], -4f); Equal(targets[7], -3f); Equal(targets[targets.Count - 1], 0f);
+            }
+        });
+        Test("classic speed waveform retains the original reference slew limit", delegate {
+            using (var h = new Harness(MotorProfile.Can20B.DefaultSettings))
+            {
+                var wave = new MotionWaveform(MotionWaveKind.Square, 1);
+                float previous = 0;
+                var values = new List<float>();
+                h.Session.MotionSent += cmd => values.Add(cmd.Target);
+                h.Session.Start(Wave(MotionMode.Speed, 2, wave, .75, MotorProfile.Can20B), h.Now);
+                h.Advance(1550);
+                Equal(h.Session.State, SessionState.Idle);
+                Assert(values.Exists(x => x > 1) && values.Exists(x => x < 0), "classic waveform did not change sign");
+                foreach (var value in values) {
+                    Assert(Math.Abs(value - previous) <= .061f, "speed slew bypassed");
+                    previous = value;
+                }
+            }
+        });
+    }
+
+    static byte[] MeterFrame()
+    {
+        // -1234, -456, +789 in wire order with the meter CRC.
+        var frame = new byte[] { 1, 3, 12, 0xFF, 0xFF, 0xFB, 0x2E, 0xFF, 0xFF, 0xFE, 0x38, 0, 0, 3, 0x15, 0x63, 0xDA };
+        return frame;
+    }
+
+    static void TestTorqueMeter()
+    {
+        Test("meter decoding resynchronizes, checks CRC and keeps serial and TCP scales distinct", delegate {
+            var payload = MeterFrame();
+            var request = TorqueMeterDecoder.Request;
+            Equal(BitConverter.ToString(request), "01-03-00-00-00-06-C5-C8");
+            Equal(TorqueMeterDecoder.Crc(request, 6), 0xC8C5);
+            for (int split = 1; split < payload.Length; split++)
+            {
+                var serial = new TorqueMeterDecoder(true);
+                var results = new List<TorqueReading>();
+                byte[] corrupt = (byte[])payload.Clone(); corrupt[5] ^= 1;
+                serial.Feed(request, request.Length, results.Add);
+                serial.Feed(corrupt, corrupt.Length, results.Add);
+                var first = new byte[split]; var last = new byte[payload.Length - split];
+                Array.Copy(payload, first, split); Array.Copy(payload, split, last, 0, last.Length);
+                serial.Feed(first, first.Length, results.Add);
+                Equal(results.Count, 0);
+                serial.Feed(last, last.Length, results.Add);
+                Equal(results.Count, 1);
+                Equal(results[0].TorqueNm, -12.34); Equal(results[0].SpeedRpm, -456.0); Equal(results[0].PowerKw, 78.9);
+            }
+            var network = new TorqueMeterDecoder(false);
+            TorqueReading reading = null;
+            network.Feed(payload, payload.Length, value => reading = value);
+            Assert(reading != null, "network frame rejected");
+            Equal(reading.TorqueNm, -123.4);
+        });
+        Test("meter TCP server polls through a loopback instrument and accepts a reconnect", delegate {
+            using (var stop = new CancellationTokenSource())
+            using (var listening = new ManualResetEventSlim())
+            using (var measured = new AutoResetEvent(false))
+            {
+                var listener = new TcpListener(IPAddress.Loopback, 0);
+                TorqueReading last = null;
+                var worker = Task.Run(() => TorqueMeter.ReadNetwork(listener, IPAddress.Loopback,
+                    value => { last = value; measured.Set(); },
+                    status => { if (status.StartsWith("等待仪表接入", StringComparison.Ordinal)) listening.Set(); }, stop.Token));
+                try
+                {
+                    Assert(listening.Wait(2000), "meter listener did not start");
+                    int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                    for (int session = 0; session < 2; session++)
+                    {
+                        using (var peer = new TcpClient("127.0.0.1", port))
+                        using (var stream = peer.GetStream())
+                        {
+                            stream.ReadTimeout = 2200;
+                            var request = new byte[8];
+                            for (int i = 0; i < request.Length; i++) request[i] = (byte)stream.ReadByte();
+                            Equal(BitConverter.ToString(request), "01-03-00-00-00-06-C5-C8");
+                            var frame = MeterFrame();
+                            stream.Write(frame, 0, 4); stream.Write(frame, 4, frame.Length - 4);
+                            Assert(measured.WaitOne(2000), "no decoded loopback sample");
+                            Equal(last.TorqueNm, -123.4);
+                        }
+                    }
+                }
+                finally { stop.Cancel(); Assert(worker.Wait(2000), "meter listener did not stop"); }
+            }
+        });
+    }
+
     public static int Main()
     {
         try
         {
+            TestWaveforms();
+            TestTorqueMeter();
             Test("golden speed +1 rpm / 1 A, matches recorded bench frame", delegate {
                 Equal(Speed(1, 5).Frame(0).ToSlcan(), "d0019133F8000003F800000000000");
             });

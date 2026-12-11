@@ -30,13 +30,10 @@ namespace PhaseCurrentHost
         readonly int[] lastCounts = { -1, -1, -1 };
         ScopeChannel? dragged;
         CurrentHistory[] frozen;
-        MotorHost.ReferenceHistory references;
-        MotorHost.CanFeedbackHistory feedback;
-        CurrentSample[] frozenReferences = new CurrentSample[0];
-        CurrentSample[] frozenFeedback = new CurrentSample[0];
-        bool frozenReferencesAllowed;
-        long lastReferenceRevision = -1;
-        long lastFeedbackRevision = -1;
+        readonly MotorHost.HostSignalHistory[] hostHistory = new MotorHost.HostSignalHistory[4];
+        readonly CurrentSample[][] frozenHost = new CurrentSample[4][];
+        readonly long[] hostRevisions = new long[4];
+        bool frozenHostAllowed;
         CurrentPlot active;
         bool installed, dirty = true, restoringLayout;
         int nextNumber = 1;
@@ -65,17 +62,47 @@ namespace PhaseCurrentHost
         { stageCache.Click += handler; stageCache.Visible = true; }
         internal void AttachReferences(MotorHost.ReferenceHistory source)
         {
-            references = source; Browser.EnableReferences(); RefreshNow();
+            hostHistory[(int)ScopeSource.CanReference] = source; Browser.EnableReferences(); RefreshNow();
         }
         internal void AttachFeedback(MotorHost.CanFeedbackHistory source)
-        { feedback = source; Browser.EnableFeedback(); RefreshNow(); }
-        double ReferenceOffset
+        { hostHistory[(int)ScopeSource.CanFeedback] = source; Browser.EnableFeedback(); RefreshNow(); }
+        internal void AttachMeter(MotorHost.TorqueMeterHistory source)
+        { hostHistory[(int)ScopeSource.Meter] = source; }
+        internal void ShowMeterCurves()
+        {
+            Browser.EnableMeter();
+            PlotWindow created = null;
+            int top = 8;
+            foreach (var window in windows) top = Math.Max(top, window.Bottom + 8);
+            for (int i = 0; i < MotorHost.TorqueMeterHistory.Names.Length; i++)
+            {
+                var key = ScopeChannel.Meter(i);
+                if (!windows.Exists(w => w.Chart.Series.Exists(line => line.Signal.Equals(key))))
+                {
+                    created = BindChannel(key, created, new Point(8, top));
+                    created.Chart.Stacked = true;
+                }
+            }
+            if (created != null)
+            {
+                created.DefaultSeconds = 10;
+                created.RestoreDefault();
+                int height = Math.Max(MotorHost.DisplayLayout.Pixels(210, DeviceDpi),
+                    Canvas.Parent.ClientSize.Height - MotorHost.DisplayLayout.Pixels(16, DeviceDpi));
+                Canvas.Place(created, new Rectangle(created.Left, created.Top, created.Width, height));
+                ((Panel)Canvas.Parent).ScrollControlIntoView(created);
+            }
+            RefreshNow();
+        }
+
+        double HostSignalOffset
         {
             get {
                 var time = receiver.DisplayTime;
                 if (time.Anchored) return time.Offset;
-                double origin = references == null || references.Count == 0 ? double.PositiveInfinity : references.Origin;
-                if (feedback != null && feedback.Count > 0) origin = Math.Min(origin, feedback.Origin);
+                double origin = double.PositiveInfinity;
+                foreach (var history in hostHistory)
+                    if (history != null && history.Count > 0) origin = Math.Min(origin, history.Origin);
                 return double.IsPositiveInfinity(origin) ? 0 : origin;
             }
         }
@@ -192,8 +219,8 @@ namespace PhaseCurrentHost
         }
         bool Recognized(ScopeChannel key)
         {
-            if (key.IsReference) return references != null && key.Index >= 0 && key.Index < MotorHost.ReferenceHistory.Names.Length;
-            if (key.IsCanFeedback) return feedback != null && key.Index >= 0 && key.Index < MotorHost.CanFeedbackHistory.Names.Length;
+            if (key.IsHostSignal) return hostHistory[(int)key.Source] != null &&
+                key.Index >= 0 && key.Index < ScopeChannel.HostNames(key.Source).Length;
             return key.Kind == FrameKind.Fast && key.Index >= 0 && key.Index < ChannelCount(key.Kind);
         }
         internal IDataObject BeginChannelDrag(ScopeChannel key)
@@ -284,8 +311,12 @@ namespace PhaseCurrentHost
                 target.Chart.ViewChanged += ViewChanged;
                 target.Chart.AutoScaleRequested += RestoreAxis;
                 target.Chart.IsSampleRetained = delegate(ScopeSeries series, CurrentSample sample) {
-                    if (series.Signal.IsReference) return Paused ? Array.IndexOf(frozenReferences, sample) >= 0 : references != null && references.Contains(sample);
-                    if (series.Signal.IsCanFeedback) return Paused ? Array.IndexOf(frozenFeedback, sample) >= 0 : feedback != null && feedback.Contains(sample);
+                    if (series.Signal.IsHostSignal)
+                    {
+                        int source = (int)series.Signal.Source;
+                        return Paused ? Array.IndexOf(frozenHost[source], sample) >= 0 :
+                            hostHistory[source] != null && hostHistory[source].Contains(sample);
+                    }
                     return Paused ? frozen[(int)series.Signal.Kind].Contains(sample, displayOrigin) :
                         receiver.ContainsSample(series.Signal.Kind, sample, displayOrigin);
                 };
@@ -319,7 +350,7 @@ namespace PhaseCurrentHost
         {
             bool wasPaused = Paused;
             displayOrigin = 0; displayRestarted = false; segmentFirstCount = pausedSegmentCount = 0;
-            frozen = null; frozenReferences = frozenFeedback = new CurrentSample[0]; pause.Text = "暂停显示"; nextCatalog = 0;
+            frozen = null; Array.Clear(frozenHost, 0, frozenHost.Length); pause.Text = "暂停显示"; nextCatalog = 0;
             frameRevision++; dirty = true;
             foreach (var page in pages) foreach (var window in page.Windows) {
                 window.Chart.ClearSelections();
@@ -341,9 +372,10 @@ namespace PhaseCurrentHost
             var snapshot = receiver.FrameSnapshots();
             frozen = new CurrentHistory[3];
             for (int i = 0; i < 3; i++) frozen[i] = new CurrentHistory(snapshot[i]);
-            frozenReferencesAllowed = !receiver.DisplayTime.Replay;
-            frozenReferences = references == null || !frozenReferencesAllowed ? new CurrentSample[0] : references.Snapshot(ReferenceOffset + displayOrigin);
-            frozenFeedback = feedback == null || !frozenReferencesAllowed ? new CurrentSample[0] : feedback.Snapshot(ReferenceOffset + displayOrigin);
+            frozenHostAllowed = !receiver.DisplayTime.Replay;
+            double offset = HostSignalOffset + displayOrigin;
+            for (int i = 1; i < hostHistory.Length; i++)
+                frozenHost[i] = hostHistory[i] == null || !frozenHostAllowed ? new CurrentSample[0] : hostHistory[i].Snapshot(offset);
         }
 
         public void SetPaused(bool value)
@@ -365,7 +397,7 @@ namespace PhaseCurrentHost
         {
             CurrentSample[] latest = receiver.RestartDisplay(out segmentFirstCount);
             SetTiming(receivedSegment, "本段接收 " + FormatElapsed(0));
-            double hostOrigin = ReferenceOffset;
+            double hostOrigin = HostSignalOffset;
             displayOrigin = latest.Length > 0 ? latest[0].Seconds : hostOrigin > 0 ? MotorHost.HostTime.Now - hostOrigin : 0;
             displayRestarted = latest.Length > 0 || hostOrigin > 0;
             foreach (var page in pages) foreach (var window in page.Windows)
@@ -467,32 +499,30 @@ namespace PhaseCurrentHost
                 lastTime[k] = latest; lastCounts[k] = channels;
             }
             if (updateList) nextCatalog = now + .25;
-            bool referenceAllowed = Paused ? frozenReferencesAllowed : !receiver.DisplayTime.Replay;
-            double referenceOffset = ReferenceOffset + displayOrigin;
-            double referenceLatest = references == null || !referenceAllowed ? 0 : Paused
-                ? frozenReferences.Length == 0 ? 0 : frozenReferences[frozenReferences.Length - 1].Seconds
-                : references.Count == 0 ? 0 : references.Latest - referenceOffset;
-            if (references != null) {
-                if (!Paused && referenceAllowed && references.Revision != lastReferenceRevision &&
-                    windows.Exists(delegate(PlotWindow w) { return w.Chart.Series.Exists(delegate(ScopeSeries s) { return s.Signal.IsReference; }); })) changed = true;
-                if (!Paused) lastReferenceRevision = references.Revision;
-                if (updateList) Browser.UpdateReferences(!referenceAllowed ? null : Paused
-                    ? frozenReferences.Length == 0 ? (CurrentSample?)null : frozenReferences[frozenReferences.Length - 1] : references.Last);
-            }
-            double feedbackLatest = feedback == null || !referenceAllowed ? 0 : Paused
-                ? frozenFeedback.Length == 0 ? 0 : frozenFeedback[frozenFeedback.Length - 1].Seconds
-                : feedback.Count == 0 ? 0 : feedback.Latest - referenceOffset;
-            if (feedback != null) {
-                if (!Paused && referenceAllowed && feedback.Revision != lastFeedbackRevision &&
-                    windows.Exists(delegate(PlotWindow w) { return w.Chart.Series.Exists(delegate(ScopeSeries s) { return s.Signal.IsCanFeedback; }); })) changed = true;
-                if (!Paused) lastFeedbackRevision = feedback.Revision;
-                if (updateList) Browser.UpdateFeedback(!referenceAllowed ? null : Paused
-                    ? frozenFeedback.Length == 0 ? (CurrentSample?)null : frozenFeedback[frozenFeedback.Length - 1] : feedback.Last);
+            bool hostAllowed = Paused ? frozenHostAllowed : !receiver.DisplayTime.Replay;
+            double hostOffset = HostSignalOffset + displayOrigin;
+            var hostLatest = new double[hostHistory.Length];
+            for (int source = 1; source < hostHistory.Length; source++)
+            {
+                var history = hostHistory[source];
+                if (history == null) continue;
+                if (!Paused && hostAllowed && history.Revision != hostRevisions[source] &&
+                    windows.Exists(w => w.Chart.Series.Exists(s => (int)s.Signal.Source == source))) changed = true;
+                if (!Paused) hostRevisions[source] = history.Revision;
+                CurrentSample? row = null;
+                if (hostAllowed)
+                    row = !Paused ? history.Last : frozenHost[source].Length == 0 ? (CurrentSample?)null :
+                        frozenHost[source][frozenHost[source].Length - 1];
+                if (row.HasValue) hostLatest[source] = row.Value.Seconds - (Paused ? 0 : hostOffset);
+                if (!updateList) continue;
+                if (source == (int)ScopeSource.CanReference) Browser.UpdateReferences(row);
+                else if (source == (int)ScopeSource.CanFeedback) Browser.UpdateFeedback(row);
+                else Browser.UpdateMeter(row);
             }
             if (!changed) return;
             double latestBound = 0;
             foreach (var w in windows) foreach (var series in w.Chart.Series)
-                latestBound = Math.Max(latestBound, series.Signal.IsReference ? referenceLatest : series.Signal.IsCanFeedback ? feedbackLatest : lastTime[(int)series.Signal.Kind]);
+                latestBound = Math.Max(latestBound, SeriesLatest(series.Signal, hostLatest));
             int lines = 0;
             bool hasReference = false;
             var frames = new List<SeriesFrame>();
@@ -503,7 +533,7 @@ namespace PhaseCurrentHost
                 if (chart.FollowTime && !chart.IsPanning) {
                     double span = chart.View.X.Span, end = span;
                     if (sync.Checked) end = Math.Max(end, latestBound);
-                    else foreach (var series in chart.Series) end = Math.Max(end, series.Signal.IsReference ? referenceLatest : series.Signal.IsCanFeedback ? feedbackLatest : lastTime[(int)series.Signal.Kind]);
+                    else foreach (var series in chart.Series) end = Math.Max(end, SeriesLatest(series.Signal, hostLatest));
                     chart.View.X = new PlotAxisRange(end - span, end);
                 }
                 int pixels = Math.Max(100, chart.Width - 75);
@@ -511,12 +541,13 @@ namespace PhaseCurrentHost
                     var key = series.Signal;
                     if (key.IsHostSignal) {
                         hasReference = true;
-                        MotorHost.HostSignalHistory history = key.IsReference ? (MotorHost.HostSignalHistory)references : feedback;
-                        var referenceValues = !referenceAllowed || history == null ? new CurrentSample[0] : Paused
-                            ? MotorHost.HostSignalHistory.Slice(key.IsReference ? frozenReferences : frozenFeedback, chart.StartSeconds, chart.EndSeconds)
-                            : history.Range(chart.StartSeconds, chart.EndSeconds, referenceOffset);
+                        int source = (int)key.Source;
+                        var history = hostHistory[source];
+                        var referenceValues = !hostAllowed || history == null ? new CurrentSample[0] : Paused
+                            ? MotorHost.HostSignalHistory.Slice(frozenHost[source], chart.StartSeconds, chart.EndSeconds)
+                            : history.Range(chart.StartSeconds, chart.EndSeconds, hostOffset);
                         referenceValues = ProjectDisplaySamples(referenceValues, 0, displayRestarted);
-                        w.SetAvailability(series, referenceAllowed && referenceValues.Length > 0);
+                        w.SetAvailability(series, hostAllowed && referenceValues.Length > 0);
                         if (background) frames.Add(new SeriesFrame { Chart = chart, Series = series, Values = referenceValues });
                         else chart.SetSamples(series, referenceValues);
                         continue;
@@ -538,11 +569,14 @@ namespace PhaseCurrentHost
             }
             clearLayout.Enabled = windows.Count > 0;
             summary.Text = (Paused ? "显示已暂停" : "实时视图") + " · " + PageName + "    " + windows.Count + " 张图  ·  " + lines + " 条曲线    |    采样时间 (s)";
-            if (hasReference) summary.Text += referenceAllowed ? receiver.DisplayTime.Anchored
-                ? " · CAN 信号按首包到达近似对齐" : " · CAN 信号使用电脑收发经过时间" : " · 历史回放不叠加实时 CAN 信号";
+            if (hasReference) summary.Text += hostAllowed ? receiver.DisplayTime.Anchored
+                ? " · CAN / 仪表信号按到达时刻近似对齐" : " · CAN / 仪表信号使用电脑收发时间" : " · 历史回放不叠加实时信号";
             dirty = false;
             if (background && frames.Count > 0) PrepareSeries(frames, frameRevision);
         }
+
+        double SeriesLatest(ScopeChannel key, double[] hostLatest)
+        { return key.IsHostSignal ? hostLatest[(int)key.Source] : lastTime[(int)key.Kind]; }
 
         async void PrepareSeries(List<SeriesFrame> frames, int revision)
         {

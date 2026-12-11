@@ -37,7 +37,8 @@ namespace MotorHost
         const double FirstMotionDelayMs = 50;
         const int EnabledMode = 1;
         double enteredAt, nextAt, lastMotionAt, runUntil, enableAckAt;
-        bool stopAck, closeAfterStop, awaitingMotionMode;
+        bool stopAck, closeAfterStop, awaitingMotionMode, waveFinished;
+        double waveStartedAt;
         string stopReason;
         SettingCommand pendingSetting;
         bool settingResponded;
@@ -71,15 +72,16 @@ namespace MotorHost
         void Send(CanFrame frame) { Write(connectionSettings.FormatFrame(frame).ToSlcan()); TxCount++; }
         void SendMotion(double now)
         {
-            MotionCommand wire = Active;
+            if (double.IsNaN(waveStartedAt)) waveStartedAt = now;
+            double elapsed = (now - waveStartedAt) / 1000;
+            float target = Active.Waveform.ValueAt(Active.Target, elapsed);
             if (!Active.Profile.Fd && Active.Mode == MotionMode.Speed)
             {
                 float previous = LastMotionSent == null ? 0 : LastMotionSent.Target;
                 double step = LastMotionSent == null ? 0 : MotorProfile.ClassicSpeedSlew * Math.Max(0, Math.Min(75, now - lastMotionAt)) / 1000;
-                float target = (float)(previous + Math.Max(-step, Math.Min(step, Active.Target - previous)));
-                wire = new MotionCommand(Active.JointId, Active.Mode, target, Active.SpeedLimit, Active.CurrentLimit,
-                    Active.DurationSeconds, Active.FrequencyHz, Active.Profile);
+                target = (float)(previous + Math.Max(-step, Math.Min(step, target - previous)));
             }
+            MotionCommand wire = Active.Waveform.Kind != MotionWaveKind.None || target != Active.Target ? Active.AtTarget(target) : Active;
             CanFrame frame = wire.Frame(sequence++);
             Send(frame); MotionTxCount++; lastMotionAt = now; nextAt = now + Active.PeriodMs;
             if (!Active.Profile.Fd)
@@ -88,6 +90,7 @@ namespace MotorHost
                 while (classicSent.Count > 64) classicSent.Dequeue();
             }
             LastMotionSent = wire;
+            waveFinished = Active.Waveform.IsComplete(elapsed) && wire.Target == 0;
             if (MotionSent != null) MotionSent(wire);
         }
         public void Connect(ICanTransport transport, int selectedId, double now)
@@ -115,6 +118,7 @@ namespace MotorHost
             if (State != SessionState.Idle) throw new InvalidOperationException("请等待连接完成或先停止当前运行。");
             if (command.Profile != connectionSettings.Profile) throw new InvalidOperationException("电机配置与连接不一致，请断开后选择。");
             Active = command; jointId = command.JointId; sequence = 0;
+            waveStartedAt = double.NaN; waveFinished = false;
             stopAck = false; closeAfterStop = false;
             if (!connectionSettings.Profile.Fd)
             {
@@ -131,6 +135,7 @@ namespace MotorHost
             if (command.Profile != Active.Profile || command.Mode != Active.Mode || command.JointId != jointId || command.FrequencyHz != Active.FrequencyHz)
                 throw new InvalidOperationException("切换模式、ID 或发送频率前请先停止。");
             if (command.SameReferences(Active)) return;
+            if (!command.Waveform.Equals(Active.Waveform)) { waveStartedAt = double.NaN; waveFinished = false; }
             Active = command;
             Log("已更新发送参考：" + command.ReferenceText + "；下个周期生效，运行结束时间不变。");
         }
@@ -303,6 +308,7 @@ namespace MotorHost
                         break;
                     case SessionState.Running:
                         if (now >= runUntil) Stop(jointId, "设定运行时间已到", now, false);
+                        else if (waveFinished) Stop(jointId, "梯形波已完成", now, false);
                         else if (now - lastMotionAt > 75) Stop(jointId, "发送调度延迟超过 75 ms", now, false);
                         else if (now - LastFeedbackAt > 80) Stop(jointId, "80 ms 内没有新状态反馈", now, false);
                         else if (now >= nextAt) SendMotion(now);

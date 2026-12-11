@@ -18,7 +18,7 @@ namespace MotorHost
             DropSignalForSmoke(ScopeChannel.Reference(1), window.Chart, new Point(110, 70));
             await Task.Delay(150); view.RefreshData();
             var series = window.Chart.Series[1];
-            ModuleCheck(series.Signal.IsCanFeedback && series.Samples.Length > 0 &&
+            ModuleCheck(series.Signal.Source == ScopeSource.CanFeedback && series.Samples.Length > 0 &&
                 canFeedback.Last.Value.Value(1) == lastFeedback.Speed &&
                 !series.Signal.Equals(window.Chart.Series[0].Signal) && !series.Signal.Equals(window.Chart.Series[2].Signal), "CAN 反馈与 CH/参考混淆");
             view.Canvas.Place(window, new Rectangle(8, 8, view.Canvas.Parent.ClientSize.Width - 16, view.Canvas.Parent.ClientSize.Height - 16));

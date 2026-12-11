@@ -22,6 +22,7 @@ namespace MotorHost
         public readonly float Target, SpeedLimit, CurrentLimit, Kp, Kd, HybridSpeed, FeedForward;
         public readonly double DurationSeconds;
         public readonly int FrequencyHz;
+        public readonly MotionWaveform Waveform;
         public double PeriodMs { get { return 1000.0 / FrequencyHz; } }
 
         public MotionCommand(int id, MotionMode mode, float target, float speedLimit,
@@ -31,7 +32,8 @@ namespace MotorHost
             : this(id, mode, target, speedLimit, currentLimit, duration, frequencyHz, MotorProfile.CiH408) { }
         public MotionCommand(int id, MotionMode mode, float target, float speedLimit,
                              float currentLimit, double duration, int frequencyHz, MotorProfile profile,
-                             float kp = 0, float kd = 0, float hybridSpeed = 0, float feedForward = 0)
+                             float kp = 0, float kd = 0, float hybridSpeed = 0, float feedForward = 0,
+                             MotionWaveform waveform = default(MotionWaveform))
         {
             if (profile == null) throw new ArgumentNullException("profile");
             Profile = profile;
@@ -67,7 +69,8 @@ namespace MotorHost
                 throw new ArgumentException("运行时长必须为 0～3600 秒，0 表示持续运行。");
             JointId = id; Mode = mode; Target = target; SpeedLimit = speedLimit;
             CurrentLimit = currentLimit; DurationSeconds = duration;
-            FrequencyHz = frequencyHz;
+            waveform.Validate(mode, frequencyHz);
+            FrequencyHz = frequencyHz; Waveform = waveform;
             Kp = kp; Kd = kd; HybridSpeed = hybridSpeed; FeedForward = feedForward;
         }
 
@@ -96,6 +99,7 @@ namespace MotorHost
         public bool SameReferences(MotionCommand other)
         {
             return other != null && Profile == other.Profile && JointId == other.JointId && Mode == other.Mode && Target == other.Target &&
+                Waveform.Equals(other.Waveform) &&
                 (Mode != MotionMode.Hybrid || (Kp == other.Kp && Kd == other.Kd && HybridSpeed == other.HybridSpeed && FeedForward == other.FeedForward)) &&
                 (Mode == MotionMode.Current || Mode == MotionMode.Hybrid || CurrentLimit == other.CurrentLimit) &&
                 (Mode != MotionMode.Position || SpeedLimit == other.SpeedLimit);
@@ -110,6 +114,12 @@ namespace MotorHost
             get { if (Mode == MotionMode.Hybrid) return TargetText + "，速度 " + HybridSpeed.ToString("G7", CultureInfo.InvariantCulture) + " rpm";
                 return TargetText + (Mode == MotionMode.Position ? "，输出轴限速 " + SpeedLimit.ToString("G7", CultureInfo.InvariantCulture) + " rpm" : "") +
                 (Mode != MotionMode.Current ? "，Iq 限幅 " + CurrentLimit.ToString("G7", CultureInfo.InvariantCulture) + " A" : ""); }
+        }
+
+        internal MotionCommand AtTarget(float target)
+        {
+            return new MotionCommand(JointId, Mode, target, SpeedLimit, CurrentLimit, DurationSeconds,
+                FrequencyHz, Profile, Kp, Kd, HybridSpeed, FeedForward);
         }
 
         public CanFrame Frame(byte sequence)
