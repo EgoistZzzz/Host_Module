@@ -19,7 +19,7 @@ namespace MotorHost
                 string path;
                 using (var picker = new OpenFileDialog
                 {
-                    Title = "选择 TienKung_3 电机应用固件",
+                    Title = "选择电机应用固件",
                     Filter = "应用固件 (*.bin;*.hex)|*.bin;*.hex"
                 })
                 {

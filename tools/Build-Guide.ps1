@@ -2,6 +2,7 @@ param([Parameter(Mandatory)][string]$OutputPath)
 $ErrorActionPreference = 'Stop'
 $source = Join-Path (Split-Path -Parent $PSScriptRoot) 'docs/QUICKSTART.md'
 $body = (ConvertFrom-Markdown -LiteralPath $source).Html.Replace('src="images/', 'src="docs/images/').Replace('href="TIMER_CNT-TimeAxis.md"', 'href="docs/TIMER_CNT-TimeAxis.md"')
+$body = $body -replace '<h3 id="[^"]+">自定义串口输出</h3>', '<h3 id="自定义串口输出">自定义串口输出</h3>'
 $html = @"
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

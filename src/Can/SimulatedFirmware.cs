@@ -18,7 +18,7 @@ namespace MotorHost
         internal bool DropStatusAck { get; set; }
         internal SimulatedFirmware()
         {
-            current = FirmwareImage.ParseVersion("7D.0E.0A.96");
+            current = FirmwareImage.ParseVersion("7D.FE.0A.F1");
         }
 
         internal byte[] Reply(byte[] data, double now, bool dropVersionReply)

@@ -1,10 +1,10 @@
 # TIMER_CNT 时间轴校正
 
-2026-11-03，适配只修改 Host_Module。参考固件工程为 `125P_USART_Add`，以下固件路径相对该工程；固件不随本仓库分发。本次适配未修改或编译固件，也未连接硬件。
+以下为定时器配置示例，请按实际工程核对时钟、方向和通道。
 
 ## 核实后的时钟与通道
 
-Keil 工程 `MDK/MC125P_7D0E0A06.uvprojx` 当前启用 GD32H757VG 及其 `RTE/Device/GD32H757VG/system_gd32h73x_75x.c`，VM 配置标为 removed。
+示例使用 GD32H757VG，对应系统文件为 `RTE/Device/GD32H757VG/system_gd32h73x_75x.c`。
 
 | 配置 | 实际源码 | 结果 |
 |---|---|---|

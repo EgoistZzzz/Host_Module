@@ -57,21 +57,21 @@ public static class HostTests
             var h7Reverse = new byte[] { 0x00, 0xBA, 0x70, 0x47 };
             var e51Reverse = new byte[] { 0x0A, 0xBA, 0x01, 0xBA, 0x10, 0x46, 0x70, 0x47 };
             var h7Version = new byte[] {
-                0xB0, 0xB5, 0x40, 0xF6, 0x96, 0x20, 0xC7, 0xF6, 0x0E, 0x50, 0xFF, 0xF7, 0xF1, 0xFF,
+                0xB0, 0xB5, 0x40, 0xF6, 0xF1, 0x20, 0xC7, 0xF6, 0xFE, 0x50, 0xFF, 0xF7, 0xF1, 0xFF,
                 0x4A, 0xF2, 0x80, 0x51, 0xC2, 0xF2, 0x01, 0x41, 0x09, 0x68, 0x09, 0x68, 0x81, 0x42, 0x08, 0xBF,
                 0xB0, 0xBD, 0x04, 0x46, 0x02, 0xF0, 0xE3, 0xFE, 0x49, 0xF2, 0x00, 0x05, 0xC0, 0xF6, 0x01, 0x05 };
             var e51Version = new byte[] {
-                0xB0, 0xB5, 0x4A, 0xF2, 0x69, 0x00, 0xC3, 0xF6, 0x0C, 0x40, 0x00, 0x21, 0xFF, 0xF7, 0xF0, 0xFF,
+                0xB0, 0xB5, 0x4A, 0xF2, 0xF1, 0x00, 0xC3, 0xF6, 0xFE, 0x40, 0x00, 0x21, 0xFF, 0xF7, 0xF0, 0xFF,
                 0x4B, 0xF2, 0x44, 0x02, 0xC2, 0xF2, 0x01, 0x02, 0x12, 0x68, 0x4C, 0xF6, 0x58, 0x65, 0x12, 0x68,
                 0xC2, 0xF2, 0x01, 0x05, 0x8A, 0x42, 0xC5, 0xE9, 0x00, 0x01, 0x08, 0xBF, 0xB0, 0xBD };
             h7Reverse.CopyTo(h7, 24);
             e51Reverse.CopyTo(e51, 24);
             h7Version.CopyTo(h7, 40);
             e51Version.CopyTo(e51, 40);
-            Equal(FirmwareVersionDetector.Detect(h7), "7D.0E.0A.96");
-            Equal(FirmwareVersionDetector.Detect(e51), "3C.0C.A0.69");
-            h7[44] = 0x97;
-            Equal(FirmwareVersionDetector.Detect(h7), "7D.0E.0A.97");
+            Equal(FirmwareVersionDetector.Detect(h7), "7D.FE.0A.F1");
+            Equal(FirmwareVersionDetector.Detect(e51), "3C.FE.A0.F1");
+            h7[44] = 0xF2;
+            Equal(FirmwareVersionDetector.Detect(h7), "7D.FE.0A.F2");
             var ambiguous = new byte[h7.Length + e51.Length];
             h7.CopyTo(ambiguous, 0);
             e51.CopyTo(ambiguous, h7.Length);
@@ -107,7 +107,7 @@ public static class HostTests
             {
                 string status = null; h.Session.FirmwareProgress += delegate(string text) { status = text; };
                 int firstWrite = h.Device.TestTrace.Count;
-                const string version = "7D.0E.0A.97";
+                const string version = "7D.FE.0A.F2";
                 h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion(version), h.Now);
                 Equal(h.Session.State, SessionState.UpgradingFirmware);
                 h.Advance(3500);
@@ -126,7 +126,7 @@ public static class HostTests
                 using (var h = new Harness())
                 {
                     h.Device.DropStopAck = dropStop;
-                    h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.0D.16.97"), h.Now);
+                    h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.FF.0A.F2"), h.Now);
                     h.Advance(1200);
                     Equal(h.Session.State, SessionState.Idle);
                     Assert(!h.Device.TestTrace.Exists(delegate(string tx) { return tx.StartsWith("d401502"); }), "upgrade started");
@@ -138,13 +138,13 @@ public static class HostTests
                 h.Device.Firmware.ProgressiveErase = true;
                 string status = null; h.Session.FirmwareProgress += delegate(string text) { status = text; };
                 int writeStart = h.Device.TestTrace.Count;
-                h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.0E.0A.97"), h.Now);
+                h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.FE.0A.F2"), h.Now);
                 h.Advance(120);
                 Assert(status.Contains("25%"), status);
                 Assert(!h.Device.TestTrace.Exists(delegate(string tx) { return tx.StartsWith("d401A04"); }), "sent upgrade data before erase completed");
                 h.Advance(3500);
                 List<string> sent = h.Device.TestTrace.GetRange(writeStart, h.Device.TestTrace.Count - writeStart);
-                Equal(sent[2], "d4015027D0E0A97");
+                Equal(sent[2], "d4015027DFE0AF2");
                 for (int i = 4; i <= 6; i++) Equal(sent[i], sent[3]);
                 Assert(sent[7].StartsWith("d401A040000"), "first block did not follow completed erase");
                 Assert(status.Contains("固件升级完成"), status);
@@ -155,10 +155,10 @@ public static class HostTests
             {
                 h.Device.Firmware.DropStatusAck = true;
                 string status = null; h.Session.FirmwareProgress += delegate(string text) { status = text; };
-                h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.0E.0A.97"), h.Now);
+                h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.FE.0A.F2"), h.Now);
                 h.Advance(3500);
                 Equal(h.Session.State, SessionState.Disconnected);
-                Assert(status.Contains("已读回目标版本 7D.0E.0A.97") && status.Contains("未确认升级标志"), status);
+                Assert(status.Contains("已读回目标版本 7D.FE.0A.F2") && status.Contains("未确认升级标志"), status);
                 Equal(h.Device.TestTrace.FindAll(delegate(string tx) { return tx == "d401106"; }).Count, 1);
             }
         });
@@ -167,7 +167,7 @@ public static class HostTests
                 using (var h = new Harness())
                 {
                     h.Device.Firmware.DropBlockAck = true;
-                    h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.0E.0A.97"), h.Now);
+                    h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.FE.0A.F2"), h.Now);
                     h.Advance(50);
                     h.Device.Inject(new CanFrame(0x401, new byte[] { 0x84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, true, false));
                     if (cancel) h.Session.Stop(1, "用户停止", h.Now, false);
@@ -184,11 +184,11 @@ public static class HostTests
                     h.Device.Firmware.DropCommitAck = true;
                     h.Device.Firmware.KeepOldVersion = old;
                     string result = null; h.Session.FirmwareProgress += delegate(string text) { result = text; };
-                    h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.0E.0A.97"), h.Now);
+                    h.Session.UpgradeFirmware(1, SampleFirmware(), FirmwareImage.ParseVersion("7D.FE.0A.F2"), h.Now);
                     h.Advance(19300);
                     Equal(h.Session.State, old ? SessionState.Disconnected : SessionState.Idle);
-                    Assert(result.Contains(old ? "仍报告 7D.0E.0A.96" : "固件升级完成"), result);
-                    if (old) Assert(result.Contains("未确认安装目标版本 7D.0E.0A.97"), result);
+                    Assert(result.Contains(old ? "仍报告 7D.FE.0A.F1" : "固件升级完成"), result);
+                    if (old) Assert(result.Contains("未确认安装目标版本 7D.FE.0A.F2"), result);
                     Equal(h.Device.TestTrace.FindAll(delegate(string tx) { return tx == "d401105"; }).Count, 1);
                     Equal(h.Device.TestTrace.Contains("d401106"), !old);
                 }
@@ -738,7 +738,7 @@ public static class HostTests
                     Equal(h.Device.TestTrace.Count, writes + 1);
                     Equal(h.Device.TestTrace[writes], "d401101");
                     Assert(result != null && result.Success && result.Kind == SettingKind.QueryVersion, "version reply not accepted");
-                    const string version = "7D.0E.0A.96";
+                    const string version = "7D.FE.0A.F1";
                     Equal(result.Text, "关节 1 固件版本：" + version);
                     Equal(result.NewId, 0);
                 }

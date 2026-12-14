@@ -7,7 +7,7 @@ namespace MotorHost.Usart
 {
     public sealed partial class UsartView
     {
-        UartBaudSettings liveBaudSettings = UartBaudSettings.Current125P();
+        UartBaudSettings liveBaudSettings = UartBaudSettings.DefaultProfile();
         readonly Label baudSettingsNote = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
         UartBaudSettings SelectedBaudSettings { get { return liveBaudSettings; } }
 
@@ -56,7 +56,7 @@ namespace MotorHost.Usart
                 try { double actual = value().Resolve(requested); result = "目标 " + requested + " → 解码 " + actual.ToString("0.###", CultureInfo.InvariantCulture) +
                     " bit/s；偏差 " + ((actual / requested - 1) * 100).ToString("+0.###;-0.###;0", CultureInfo.InvariantCulture) + "%"; }
                 catch (ArgumentException ex) { result = ex.Message; }
-                preview.Text = result + "\n\n实时默认当前 125P：USART 时钟 200 MHz、16 倍。\n分频修正依据库函数计算，并非自动测量；其他板子请核对参数。\n仅影响 DSLogic 位解码；退出时保存设置。\n不改变 COM 和 BIN 的数据或采样率。" +
+                preview.Text = result + "\n\n默认参数：USART 时钟 200 MHz、16 倍。\n分频修正依据库函数计算，并非自动测量；其他板子请核对参数。\n仅影响 DSLogic 位解码；退出时保存设置。\n不改变 COM 和 BIN 的数据或采样率。" +
                     (readOnly ? "\n请断开接收后修改。" : "");
             };
             mode.SelectedIndexChanged += delegate { update(); }; clockMHz.ValueChanged += delegate { update(); };

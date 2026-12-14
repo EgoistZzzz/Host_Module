@@ -14,7 +14,7 @@ namespace MotorHost.Usart
         public int Oversampling = 16;
         public double ManualBaud = WireProtocol.DefaultBaudRate;
 
-        public static UartBaudSettings Current125P()
+        public static UartBaudSettings DefaultProfile()
         { return new UartBaudSettings { Mode = UartBaudMode.Gd32Divider }; }
         public UartBaudSettings Copy() { return (UartBaudSettings)MemberwiseClone(); }
 

@@ -187,7 +187,7 @@ namespace MotorHost
         public int JointId, Mode, Errors;
         public float Position, Speed, Iq;
         public float MotorTemperature, MosTemperature;
-        // 125P/100P snapshots send a constant; 60P uses sampled bus voltage; 40H has no voltage field.
+        // Bus voltage may be measured, fixed or absent depending on the firmware.
         public float ProtocolVoltage;
         public bool Finite { get { return Protocol.IsFinite(Position) && Protocol.IsFinite(Speed) && Protocol.IsFinite(Iq); } }
         // CiH408 modes 2–5 are motion feedback. 0 and 1 are stop/enable markers.

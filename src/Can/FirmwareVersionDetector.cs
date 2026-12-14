@@ -4,7 +4,7 @@ namespace MotorHost
 {
     internal static class FirmwareVersionDetector
     {
-        // TienKung_3 stores its version as the argument to reverse_bytes in true_version.
+        // The application stores its version as the argument to reverse_bytes in true_version.
         // Match the compiler output and its branch target before treating the immediate as a version.
         internal static string Detect(byte[] image)
         {

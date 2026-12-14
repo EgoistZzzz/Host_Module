@@ -153,7 +153,7 @@ namespace MotorHost
         {
             var parts = text.Trim().Split('.');
             var version = new byte[4];
-            if (parts.Length != 4) throw new FormatException("版本格式示例为 7D.0E.0A.96。");
+            if (parts.Length != 4) throw new FormatException("版本应为四组两位十六进制数，用点分隔。");
             for (int i = 0; i < version.Length; i++)
                 if (parts[i].Length != 2 || !byte.TryParse(parts[i], NumberStyles.AllowHexSpecifier,
                     CultureInfo.InvariantCulture, out version[i])) throw new FormatException("版本必须是四段两位十六进制。");

@@ -12,7 +12,7 @@ namespace MotorHost
         async Task VerifyTimerTimeAxisUi(string output)
         {
             bool changed = false;
-            using (var dialog = usart.CreateTimeAxisDialog(TimerTimeSettings.Current125P(), false, delegate { changed = true; })) {
+            using (var dialog = usart.CreateTimeAxisDialog(TimerTimeSettings.DefaultProfile(), false, delegate { changed = true; })) {
                 dialog.Show(this); await Task.Delay(100);
                 var layout = (TableLayoutPanel)dialog.Controls[0];
                 foreach (Control item in layout.Controls)

@@ -339,7 +339,7 @@ namespace MotorHost
             if (!preview.Text.Contains("0x401") || !preview.Text.Contains("Byte1") || !preview.Text.Contains("0x01") || !executeSetting.Enabled)
                 throw new Exception("固件版本查询预览错误或按钮不可用");
             executeSetting.PerformClick();
-            await WaitFor(delegate { return state == SessionState.Idle && settingResult.Text.Contains("7D.0E.0A.96"); }, "125P 固件版本查询失败");
+            await WaitFor(delegate { return state == SessionState.Idle && settingResult.Text.Contains("7D.FE.0A.F1"); }, "模拟固件版本查询失败");
             SaveScreenshot(Path.Combine(outputDirectory, "firmware-version-query.png"));
             curves.Clear(); if (curves.History.Count != 0 || state != SessionState.Idle) throw new Exception("清空曲线影响了设备状态");
             SaveScreenshot(Path.Combine(outputDirectory, "joint-query.png"));

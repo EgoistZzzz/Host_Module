@@ -112,7 +112,7 @@ public static class DslogicTests
             Check(parser.Blocks == 95 && parser.InvalidPayloads == 1 && parser.Samples == 95, "misaligned frame was accepted");
         });
         test("baud correction uses current GD32 divider rounding for 16x and 8x", delegate {
-            var correction = UartBaudSettings.Current125P();
+            var correction = UartBaudSettings.DefaultProfile();
             Check(Math.Abs(correction.Resolve(12000000) - 200000000.0 / 17) < .000001, "16x 12M divider");
             correction.Oversampling = 8;
             Check(correction.Resolve(12000000) == 12500000, "8x 12M library rounding");
@@ -121,7 +121,7 @@ public static class DslogicTests
         });
         test("invalid MCU divider and manual baud are rejected before capture", delegate {
             foreach (var options in new[] {
-                UartBaudSettings.Current125P(),
+                UartBaudSettings.DefaultProfile(),
                 new UartBaudSettings { Mode = UartBaudMode.Gd32Divider, Oversampling = 12 },
                 new UartBaudSettings { Mode = UartBaudMode.Gd32Divider, ClockHz = 0 },
                 new UartBaudSettings { Mode = UartBaudMode.Manual, ManualBaud = double.NaN },
@@ -130,18 +130,18 @@ public static class DslogicTests
                 bool bad = false; try { options.Resolve(15000000); } catch (ArgumentException) { bad = true; }
                 Check(bad, "invalid correction accepted");
             }
-            bool overflow = false; try { UartBaudSettings.Current125P().Resolve(1200); } catch (ArgumentException) { overflow = true; }
+            bool overflow = false; try { UartBaudSettings.DefaultProfile().Resolve(1200); } catch (ArgumentException) { overflow = true; }
             Check(overflow, "divider field overflow accepted");
         });
         test("DSLogic actual baud controls sampling guard and settings copy is independent", delegate {
-            var settings = new DslogicSettings { BaudCorrection = UartBaudSettings.Current125P() }; settings.Validate();
+            var settings = new DslogicSettings { BaudCorrection = UartBaudSettings.DefaultProfile() }; settings.Validate();
             var copy = settings.Copy(); settings.BaudCorrection.ClockHz = 100000000;
             Check(copy.BaudCorrection.ClockHz == 200000000, "session uses mutable UI settings");
             copy.BaudCorrection.Mode = UartBaudMode.Manual; copy.BaudCorrection.ManualBaud = 12600000;
             bool bad = false; try { copy.Validate(); } catch (ArgumentException) { bad = true; }
             Check(bad, "actual baud bypassed 8-sample guard");
             copy.BaudCorrection.ManualBaud = 12500000; copy.Validate();
-            copy.Baud = 15000000; copy.SampleRate = 250000000; copy.BaudCorrection = UartBaudSettings.Current125P();
+            copy.Baud = 15000000; copy.SampleRate = 250000000; copy.BaudCorrection = UartBaudSettings.DefaultProfile();
             copy.BaudCorrection.Oversampling = 8; copy.Validate();
             Check(copy.DecodeBaud > WireProtocol.MaximumBaudRate, "actual rate incorrectly clamped to nominal UI ceiling");
         });
@@ -152,7 +152,7 @@ public static class DslogicTests
                 long rate = oversampling == 0 ? 250000000 : 100000000;
                 // Transmitter clock / integer ticks: independent of the production correction calculation.
                 double physicalBaud = 200000000.0 / (oversampling == 16 ? 17 : oversampling == 8 ? 16 : 13);
-                var correction = UartBaudSettings.Current125P(); correction.Oversampling = oversampling == 16 ? 16 : 8;
+                var correction = UartBaudSettings.DefaultProfile(); correction.Oversampling = oversampling == 16 ? 16 : 8;
                 if (oversampling == 0) { correction.Mode = UartBaudMode.Manual; correction.ManualBaud = physicalBaud; }
                 byte[] bytes = CurrentSevenFrames(3); long valid; byte[] wave = Wave(bytes, rate, physicalBaud, false, -1, out valid);
                 foreach (int chunk in new[] { 1, 17, 131 }) {
@@ -169,7 +169,7 @@ public static class DslogicTests
         }
         test("fractional compensated decoder still rejects a bad stop bit", delegate {
             long valid; var wave = Wave(new byte[] { 0x55, 0xAA, 0x12 }, 100000000, 200000000.0 / 17, false, 0, out valid);
-            var decoder = new LogicUartDecoder(100000000, UartBaudSettings.Current125P().Resolve(12000000), false);
+            var decoder = new LogicUartDecoder(100000000, UartBaudSettings.DefaultProfile().Resolve(12000000), false);
             decoder.Feed(wave, wave.Length, valid, delegate { }); Check(decoder.FramingErrors > 0, "correction bypassed framing check");
         });
         test("baud correction dialog previews actual speed and checks live sources", delegate {
@@ -180,7 +180,7 @@ public static class DslogicTests
                 using (var dialog = view.CreateBaudCorrectionDialog(live, 12000000, false, delegate { })) {
                     var mode = (System.Windows.Forms.ComboBox)dialog.Controls.Find("BaudCorrectionMode", true)[0];
                     var preview = (System.Windows.Forms.Label)dialog.Controls.Find("BaudCorrectionPreview", true)[0];
-                    Check(preview.Text.Contains("11764705.882"), "current 125P preview"); mode.SelectedIndex = 0;
+                    Check(preview.Text.Contains("11764705.882"), "default preview"); mode.SelectedIndex = 0;
                     Check(preview.Text.Contains("解码 12000000 bit/s"), "off mode preview"); mode.SelectedIndex = 1;
                     var over = (System.Windows.Forms.ComboBox)dialog.Controls.Find("BaudCorrectionOversampling", true)[0]; over.SelectedIndex = 0;
                     Check(preview.Text.Contains("解码 12500000 bit/s"), "8x preview");
@@ -211,7 +211,7 @@ public static class DslogicTests
                 string compensated = Path.Combine(directory, "compensated.dsl"); WriteDsl(compensated, physical, count, "100 MHz", 4);
                 using (var receiver = new Receiver()) {
                     receiver.StartDslogic(new DslogicSettings { CaptureFile = compensated, Channel = 4, Baud = 12000000,
-                        BaudCorrection = UartBaudSettings.Current125P() }, 20000);
+                        BaudCorrection = UartBaudSettings.DefaultProfile() }, 20000);
                     var watch = Stopwatch.StartNew(); while (receiver.Stats().Running && watch.ElapsedMilliseconds < 4000) Thread.Sleep(5); receiver.Stop();
                     var stats = receiver.Stats();
                     Check(stats.Error == null && stats.Channels == 7 && stats.Blocks == 160 && stats.InvalidPayloads == 0 && stats.UartFramingErrors == 0 && stats.Missing == 0, "receiver did not use actual baud");

@@ -17,7 +17,7 @@ namespace MotorHost.Usart
         public int MaxCount = 4999;
         public bool CountDown;
         public TimerTimeSettings Copy() { return (TimerTimeSettings)MemberwiseClone(); }
-        public static TimerTimeSettings Current125P() { return new TimerTimeSettings { Enabled = true }; }
+        public static TimerTimeSettings DefaultProfile() { return new TimerTimeSettings { Enabled = true }; }
         public void Validate(double sampleRate)
         {
             if (Channel < 0 || Channel >= 64 || MaxCount < 1 || MaxCount > 16777215 ||
