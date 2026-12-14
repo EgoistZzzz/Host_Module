@@ -31,7 +31,7 @@ namespace MotorHost
         Point clickOrigin;
         public event Action<FeedbackPlot, PlotZoomRegion> ViewChanged;
         public event Action<FeedbackPlot, PlotZoomRegion> AutoScaleRequested;
-        public int VisibleMarkerCount { get { return MarkerLocations(PlotBounds(ClientRectangle, DeviceDpi / 96f), DeviceDpi / 96f).Length; } }
+        public int VisibleMarkerCount { get { return MarkerLocations(PlotBounds(ClientRectangle, MotorHost.DisplayLayout.DpiFor(this) / 96f), MotorHost.DisplayLayout.DpiFor(this) / 96f).Length; } }
         public double StartSeconds { get { return View.X.Minimum; } }
         public double EndSeconds { get { return View.X.Maximum; } }
         static readonly string[] Titles = { "输出轴角度反馈  (°)", "输出轴速度反馈  (rpm)", "Iq 电流反馈  (A)" };
@@ -54,14 +54,14 @@ namespace MotorHost
                 sample.Value(Channel) >= View.Y.Minimum && sample.Value(Channel) <= View.Y.Maximum; }
         public bool TryGetSampleLocation(FeedbackSample sample, out Point point)
         {
-            RectangleF plot = PlotBounds(ClientRectangle, DeviceDpi / 96f);
+            RectangleF plot = PlotBounds(ClientRectangle, MotorHost.DisplayLayout.DpiFor(this) / 96f);
             point = Point.Empty;
             if (plot.Width <= 0 || plot.Height <= 0 || !SampleVisible(sample)) return false;
             point = Point.Round(SampleLocation(sample, plot)); return true;
         }
         public PlotZoomRegion HitTest(Point point)
         {
-            RectangleF plot = PlotBounds(ClientRectangle, DeviceDpi / 96f);
+            RectangleF plot = PlotBounds(ClientRectangle, MotorHost.DisplayLayout.DpiFor(this) / 96f);
             if (plot.Width < 20 || plot.Height < 10 || !ClientRectangle.Contains(point)) return PlotZoomRegion.None;
             if (point.X >= plot.Left && point.X <= plot.Right && point.Y >= plot.Top && point.Y <= plot.Bottom) return PlotZoomRegion.PlotArea;
             if (point.X >= plot.Left && point.X <= plot.Right && point.Y >= plot.Bottom) return PlotZoomRegion.XAxis;
@@ -72,7 +72,7 @@ namespace MotorHost
         {
             EndPan();
             PlotZoomRegion region = HitTest(point);
-            RectangleF plot = PlotBounds(ClientRectangle, DeviceDpi / 96f);
+            RectangleF plot = PlotBounds(ClientRectangle, MotorHost.DisplayLayout.DpiFor(this) / 96f);
             if (!View.Zoom(region, wheelDelta, (point.X - plot.Left) / plot.Width, (plot.Bottom - point.Y) / plot.Height)) return false;
             if (ViewChanged != null) ViewChanged(this, region);
             Invalidate(); return true;
@@ -115,7 +115,7 @@ namespace MotorHost
             if (!IsPanning) { EndPan(); return false; }
             if (!panMoved && !BeyondDragThreshold(point, panOrigin)) return true;
             panMoved = true; clickCandidate = false;
-            RectangleF plot = PlotBounds(ClientRectangle, DeviceDpi / 96f);
+            RectangleF plot = PlotBounds(ClientRectangle, MotorHost.DisplayLayout.DpiFor(this) / 96f);
             if (plot.Width <= 0 || plot.Height <= 0) { EndPan(); return false; }
             View.X = panX; View.Y = panY;
             View.Pan(panRegion, (point.X - panOrigin.X) / plot.Width, (point.Y - panOrigin.Y) / plot.Height);
@@ -160,7 +160,7 @@ namespace MotorHost
         public void Render(Graphics g, Rectangle bounds)
         {
             if (bounds.Width < 140 || bounds.Height < 70) return;
-            float scale = g.DpiX / 96f;
+            float scale = MotorHost.DisplayLayout.DpiFor(this) / 96f;
             var plot = PlotBounds(bounds, scale);
             if (plot.Height < 10 || plot.Width < 20) return;
             Color muted = Color.FromArgb(105, 119, 138), accent = Colors[Channel];

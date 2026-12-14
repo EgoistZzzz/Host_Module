@@ -215,7 +215,7 @@ public static class DslogicTests
                         BaudCorrection = UartBaudSettings.Current125P() }, 20000);
                     var watch = Stopwatch.StartNew(); while (receiver.Stats().Running && watch.ElapsedMilliseconds < 4000) Thread.Sleep(5); receiver.Stop();
                     var stats = receiver.Stats();
-                    Check(stats.Error == null && stats.FastChannels == 7 && stats.Blocks == 160 && stats.InvalidPayloads == 0 && stats.UartFramingErrors == 0 && stats.Missing == 0, "receiver did not use actual baud");
+                    Check(stats.Error == null && stats.Channels == 7 && stats.Blocks == 160 && stats.InvalidPayloads == 0 && stats.UartFramingErrors == 0 && stats.Missing == 0, "receiver did not use actual baud");
                     Check(stats.Baud == 12000000 && Math.Abs(stats.LogicDecodeBaud - 200000000.0 / 17) < .000001, "nominal/actual conflated");
                     Check(receiver.CacheSnapshot()[1].Value(3) == 25.25f, "current 7-channel CH3 value changed");
                     string meta = stats.Summary();

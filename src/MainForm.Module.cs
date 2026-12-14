@@ -59,7 +59,7 @@ namespace MotorHost
         }
 
         void DropForSmoke(int channel, Control targetSurface, Point where)
-        { DropSignalForSmoke(new ScopeChannel(FrameKind.Fast, channel), targetSurface, where); }
+        { DropSignalForSmoke(new ScopeChannel(channel), targetSurface, where); }
 
         void DropSignalForSmoke(ScopeChannel key, Control targetSurface, Point where)
         {
@@ -85,7 +85,7 @@ namespace MotorHost
         async Task VerifyDragLayout(string output)
         {
             var view = usart.Curves; var canvas = view.Canvas;
-            ModuleCheck(view.Browser.Count(FrameKind.Fast) == 9 && view.Windows.Count == 0, "识别出 9 个 CH 后应保持空画布");
+            ModuleCheck(view.Browser.Count == 9 && view.Windows.Count == 0, "识别出 9 个 CH 后应保持空画布");
             SaveScreenshot(Path.Combine(output, "01-empty-canvas.png"));
             DropForSmoke(0, canvas, new Point(10, 10));
             var first = view.Windows[0];
@@ -120,7 +120,7 @@ namespace MotorHost
             var before = usart.Receiver.Stats(); int can = StatusCount;
             view.ClearLayout(); await Task.Delay(200);
             var after = usart.Receiver.Stats();
-            ModuleCheck(view.Windows.Count == 0 && view.Browser.Count(FrameKind.Fast) == 9 && after.Cached >= before.Cached &&
+            ModuleCheck(view.Windows.Count == 0 && view.Browser.Count == 9 && after.Cached >= before.Cached &&
                 after.Samples > before.Samples && after.Recording && after.RecordWritten > before.RecordWritten &&
                 state == SessionState.Running && StatusCount > can, "编辑布局中断了采集、缓存、录波或 CAN");
         }
@@ -132,7 +132,7 @@ namespace MotorHost
             usart.StartReplayFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tests", "data", "justfloat-dynamic-channels.bin"));
             await WaitFor(delegate { return !usart.Receiver.Stats().Running; }, "动态通道文件回放未结束");
             await Task.Delay(300); usart.TickUi(); var view = usart.Curves;
-            ModuleCheck(usart.Receiver.Stats().Blocks == 213 && usart.Receiver.Stats().Samples == 213 && view.Browser.Count(FrameKind.Fast) == 64 &&
+            ModuleCheck(usart.Receiver.Stats().Blocks == 213 && usart.Receiver.Stats().Samples == 213 && view.Browser.Count == 64 &&
                 view.Windows.Count == 0, "动态通道计数或初始布局错误");
             DropForSmoke(63, view.Canvas, new Point(10, 10));
             var first = view.Windows[0]; DropForSmoke(0, first.Chart, new Point(100, 50));
@@ -146,15 +146,22 @@ namespace MotorHost
             ModuleCheck(table.Columns.Count == 68 && table.Columns[66].HeaderText == "CH63", "动态数据表列数错误");
             table.FirstDisplayedScrollingColumnIndex = 59;
             SaveScreenshot(Path.Combine(output, "channels-table-high.png"));
-            using (var writer = new StreamWriter(Path.Combine(output, "channels-cache.csv"))) CsvData.WriteSnapshot(writer, usart.Receiver.AllCacheSnapshot());
+            using (var writer = new StreamWriter(Path.Combine(output, "channels-cache.csv"))) CsvData.WriteSnapshot(writer, usart.Receiver.CacheSnapshot());
             await Task.Run(delegate { usart.Receiver.Stop(); });
             byte[] golden = File.ReadAllBytes(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tests", "data", "justfloat-dynamic-channels.bin"));
             int length = 8;
             byte[] single = new byte[length]; Buffer.BlockCopy(golden, 0, single, 0, length);
             string singlePath = Path.Combine(output, "single-channel.bin"); File.WriteAllBytes(singlePath, single);
+            var freeze = (CheckBox)typeof(UsartView).GetField("freezeTable", flags).GetValue(usart);
+            freeze.Checked = true;
             usart.StartReplayFile(singlePath); await WaitFor(delegate { return !usart.Receiver.Stats().Running; }, "单通道回放未结束");
-            await Task.Delay(300); usart.ShowCurveTab(); usart.TickUi();
-            ModuleCheck(view.Browser.Count(FrameKind.Fast) == 1 && view.Windows.Count == 2 &&
+            await Task.Delay(300); usart.TickUi();
+            ModuleCheck(table.RowCount == 0 && table.Columns.Count == 5, "冻结表格保留了上一数据源的样本或列");
+            freeze.Checked = false;
+            await Task.Delay(300); usart.TickUi();
+            ModuleCheck(table.RowCount == 1, "解除冻结后未显示当前数据源");
+            usart.ShowCurveTab(); usart.TickUi();
+            ModuleCheck(view.Browser.Count == 1 && view.Windows.Count == 2 &&
                 view.Windows[0].Chart.Series[0].Signal.Index == 63 && !view.Windows[0].Chart.Series[0].Available,
                 "切换数据源时未保留布局或缺失通道未标记暂无");
             view.ClearLayout();
@@ -162,7 +169,7 @@ namespace MotorHost
             ModuleCheck(view.Windows.Count == 1 && view.Windows[0].Chart.Series[0].Signal.Index == 0, "单通道拖放失败");
             SaveScreenshot(Path.Combine(output, "channels-single.png"));
             ((ToolStripDropDownButton)view.Windows[0].Legend.Items[0]).DropDownItems[0].PerformClick();
-            ModuleCheck(view.Windows.Count == 0 && view.Browser.Count(FrameKind.Fast) == 1, "移除最后一条曲线后应回到空画布");
+            ModuleCheck(view.Windows.Count == 0 && view.Browser.Count == 1, "移除最后一条曲线后应回到空画布");
             await Task.Run(delegate { usart.Receiver.Stop(); });
             File.WriteAllText(Path.Combine(output, "dynamic-channels-ui.txt"), "PASS: 9 layouts/213 samples, catalog with 64 channels, drag CH0/CH8/CH63, exact CH63 raw value, 64-channel table and cache CSV, single-channel replay retains bindings and marks missing CH63 unavailable, final legend removal. Offline fixtures only.");
         }
@@ -182,7 +189,7 @@ namespace MotorHost
             double rate = (usart.Receiver.Stats().Samples - samples) / watch.Elapsed.TotalSeconds;
             ModuleCheck(rate > 18000 && rate < 22000, "USART 模拟吞吐异常：" + rate);
             ModuleCheck(state == SessionState.Running && StatusCount > canSamples, "USART 页面影响 CAN 周期发送");
-            ModuleCheck(usart.Receiver.Stats().FastChannels == 9, "未收到九通道 JustFloat");
+            ModuleCheck(usart.Receiver.Stats().Channels == 9, "未收到九通道 JustFloat");
             await VerifyDragLayout(output);
             usart.Curves.SaveImage(Path.Combine(output, "usart-curves.png"));
 
@@ -241,7 +248,7 @@ namespace MotorHost
             ConnectClick(); await WaitFor(delegate { return state == SessionState.Disconnected; }, "CAN 断开失败");
             count = usart.Receiver.Stats().Samples;
             SelectForSmoke(canProtocols, 1); curves.Clear(); await Task.Delay(100);
-            ModuleCheck(usart.Receiver.Stats().Samples > count && usart.Receiver.Stats().FastChannels == 9, "CAN 切换配置清除了 USART");
+            ModuleCheck(usart.Receiver.Stats().Samples > count && usart.Receiver.Stats().Channels == 9, "CAN 切换配置清除了 USART");
             SelectForSmoke(canProtocols, 0);
             await Task.Run(delegate { usart.Receiver.StopRecording(); });
             var stats = usart.Receiver.Stats();
@@ -395,7 +402,7 @@ namespace MotorHost
             usart.StartDemo();
             var limit = ScopeControl<Label>(usart.Curves, "UsartCacheLimit");
             await WaitFor(delegate { return usart.Receiver.Stats().CacheSeconds == 120 && !setting.Enabled &&
-                usart.Receiver.Stats().FastChannels == 9 && limit.Text == "缓存上限 120 秒"; }, "重连未应用扩展缓存或估算未更新");
+                usart.Receiver.Stats().Channels == 9 && limit.Text == "缓存上限 120 秒"; }, "重连未应用扩展缓存或估算未更新");
             await Task.Run(delegate { usart.Receiver.Stop(); });
             usart.ShowRecordingTab();
             await WaitFor(delegate { return editor.Enabled; }, "断开后缓存输入仍锁定");

@@ -69,7 +69,6 @@ namespace PhaseCurrentHost
         readonly TextBox rawBytes = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill };
         readonly TextBox diagnosis = new TextBox { Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, Dock = DockStyle.Fill };
         readonly DataGridView table = new DataGridView();
-        readonly ComboBox tableFrame = new ComboBox();
         readonly Label tableNote = new Label { AutoSize = true, Margin = new Padding(8, 4, 0, 0) };
         int tableChannels = -1;
         readonly TabControl tabs = new TabControl { Name = "UsartContentTabs", Dock = DockStyle.Fill };
@@ -94,9 +93,8 @@ namespace PhaseCurrentHost
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(3) };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28)); Controls.Add(root);
             var top = new ConnectionStrip { Name = "UsartConnectionBar",
-                Dock = DockStyle.Fill, WrapContents = true, Padding = Padding.Empty, Margin = Padding.Empty, BackColor = Color.White, Font = Font };
+                Dock = DockStyle.Fill, WrapContents = true, Padding = Padding.Empty, Margin = Padding.Empty, BackColor = Color.White };
             ConnectionBar = top;
-            serialOptions.Font = logicOptions.Font = Font;
             SetupChoice(source, 160, new object[] { "真实串口", "DSLogic 实时 USB", "DSLogic 文件 DSL", "原始 BIN 回放", "模拟演示" }); source.Name = "DataSource"; top.Controls.Add(FlowChoice(source));
             ports.Name = "UsartPort"; baud.Name = "UsartBaud"; sampleRate.Name = "UsartSampleRate"; logicChannel.Name = "UsartLogicChannel";
             ports.Width = 112; ports.DropDownStyle = ComboBoxStyle.DropDown;
@@ -127,12 +125,8 @@ namespace PhaseCurrentHost
             var dataTab = new TabPage("数据打印"); var dataRoot = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
             dataRoot.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); dataRoot.RowStyles.Add(new RowStyle(SizeType.AutoSize)); dataRoot.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); dataTab.Controls.Add(dataRoot);
             var dataBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-            SetupChoice(tableFrame, 205, new object[] { "JustFloat" });
-            dataBar.Controls.Add(FlowChoice(tableFrame)); dataBar.Controls.Add(freezeTable); dataBar.Controls.Add(tableNote); dataRoot.Controls.Add(dataBar, 0, 0);
+            dataBar.Controls.Add(freezeTable); dataBar.Controls.Add(tableNote); dataRoot.Controls.Add(dataBar, 0, 0);
             ConfigureTable(); dataRoot.Controls.Add(table, 0, 1); tabs.TabPages.Add(dataTab);
-            tableFrame.SelectedIndexChanged += delegate {
-                rows = new CurrentSample[0]; table.RowCount = 0; tableChannels = -1; UpdateTableColumns(Receiver.Stats());
-            };
             var logTab = new TabPage("事件日志"); logs.BackColor = Color.White; logs.Font = new Font("Consolas", 10); logTab.Controls.Add(logs); tabs.TabPages.Add(logTab);
             var rawTab = new TabPage("原始接收 / 诊断");
             var rawRoot = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(8) };
@@ -145,11 +139,11 @@ namespace PhaseCurrentHost
             cacheSeconds.ValueChanged += delegate { lastStats = -1; TickUi(); };
             InitializeConnectionLayout();
             timer.Tick += delegate { TickUi(); }; timer.Start(); RefreshPorts();
-            VisibleChanged += delegate { if (Visible) { lastStats = -1; TickUi(); } }; Log("初版就绪。选择真实串口或模拟演示，再点击连接接收。仅接收，不发送电机指令。"); TickUi();
+            VisibleChanged += delegate { if (Visible) { lastStats = -1; TickUi(); } }; Log("JustFloat 就绪。选择真实串口或模拟演示，再点击连接接收。仅接收，不发送电机指令。"); TickUi();
         }
         static Control AddField(Control bar, string label, Control input)
         {
-            var group = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty, Font = bar.Font };
+            var group = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
             LabelAt(group, label);
             int width = input.Width;
             var combo = input as ComboBox; var number = input as NumericUpDown;
@@ -202,16 +196,14 @@ namespace PhaseCurrentHost
         }
         void UpdateTableColumns(ReceiverStats stats)
         {
-            FrameKind kind = (FrameKind)tableFrame.SelectedIndex;
-            long received = kind == FrameKind.Fast ? stats.FastSamples : kind == FrameKind.Medium ? stats.MediumSamples : stats.SlowSamples;
-            tableNote.Text = kind + " · " + (stats.Rate / FrameLayout.Stride(kind)).ToString("0", CultureInfo.InvariantCulture) + " 组/s · " +
-                (received == 0 ? "尚未收到该帧" : "已收到 " + received.ToString("N0") + " 组") + " · Ctrl+C 复制";
-            int channels = kind == FrameKind.Fast ? stats.FastChannels : kind == FrameKind.Medium ? stats.MediumChannels : stats.SlowChannels;
+            tableNote.Text = "JustFloat · " + stats.Rate.ToString("0", CultureInfo.InvariantCulture) + " 组/s · " +
+                (stats.Samples == 0 ? "尚无有效帧" : "已收到 " + stats.Samples.ToString("N0") + " 组") + " · Ctrl+C 复制";
+            int channels = stats.Channels;
             if (freezeTable.Checked && rows.Length > 0) channels = rows[rows.Length - 1].Channels;
             if (tableChannels == channels) return;
             tableChannels = channels; table.RowCount = 0; table.Columns.Clear();
             var names = new System.Collections.Generic.List<string>(new string[] { "数据段", "采样序号", "时间(s)" });
-            names.AddRange(FrameLayout.Columns(kind, channels)); names.Add("数值状态");
+            names.AddRange(FrameLayout.Columns(channels)); names.Add("数值状态");
             foreach (string name in names) {
                 int index = table.Columns.Add(name, name); var column = table.Columns[index];
                 column.SortMode = DataGridViewColumnSortMode.NotSortable; column.MinimumWidth = name.StartsWith("CH", StringComparison.Ordinal) ? 85 : 75;
@@ -241,7 +233,7 @@ namespace PhaseCurrentHost
                     }
                     Receiver.Start(ports.Text.Trim(), speed, (double)sampleRate.Value, demo, null, demo ? null : timeSettings, (int)cacheSeconds.Value);
                 }
-                Curves.NewSource(); ResetRates(); TickUi();
+                ResetSourceDisplay(); TickUi();
             }
             catch (Exception ex) { ShowError(ex); }
         }
@@ -250,13 +242,13 @@ namespace PhaseCurrentHost
         public void StartDslogicFileTest(string file) {
             // 此入口仅用于仓库中的历史 10M 合成 DSL 冒烟样例；正常连接使用界面选择的 12M。
             source.SelectedIndex = (int)InputSource.LogicFile; baud.Text = "10000000"; logicChannel.Value = 0; logicRate.SelectedIndex = 0;
-            Receiver.StartDslogic(new DslogicSettings { CaptureFile = file, Baud = 10000000, Channel = 0 }, 20000, cacheSeconds: (int)cacheSeconds.Value); Curves.NewSource(); ResetRates(); TickUi();
+            Receiver.StartDslogic(new DslogicSettings { CaptureFile = file, Baud = 10000000, Channel = 0 }, 20000, cacheSeconds: (int)cacheSeconds.Value); ResetSourceDisplay(); TickUi();
         }
         public void StartReplayFile(string path, TimerTimeSettings timer = null)
         {
             Receiver.Start("", WireProtocol.DefaultBaudRate, (double)sampleRate.Value, false, path, timer, (int)cacheSeconds.Value);
             source.SelectedIndex = (int)InputSource.Replay;
-            Curves.NewSource(); ResetRates(); TickUi();
+            ResetSourceDisplay(); TickUi();
         }
         public bool HasDslogicModes { get { return source.Items.Contains("DSLogic 实时 USB") && source.Items.Contains("DSLogic 文件 DSL"); } }
         public bool DslogicControlsInOrder { get {
@@ -267,7 +259,16 @@ namespace PhaseCurrentHost
                    logicRate.Parent.Right <= logicInvert.Left;
         } }
         public bool HasFirmwareDefaultSettings { get { return baud.Text == WireProtocol.DefaultBaudRate.ToString(CultureInfo.InvariantCulture) && baud.Items.Contains("12000000") && sampleRate.Value == (decimal)WireProtocol.DefaultSampleRate; } }
-        void ResetRates() { previousBytes = previousSamples = 0; previousTime = clock.Elapsed.TotalSeconds; lastStats = -1; previousState = null; }
+        void ResetSourceDisplay()
+        {
+            Curves.NewSource();
+            rows = new CurrentSample[0];
+            table.RowCount = 0;
+            previousBytes = previousSamples = 0;
+            previousTime = clock.Elapsed.TotalSeconds;
+            lastStats = -1;
+            previousState = null;
+        }
         async Task DisconnectAsync()
         { if (busy || closing) return; busy = true; TickUi(); try { await RunReceiverOperation(delegate { Receiver.Stop(); }); } catch (Exception ex) { ShowError(ex); } finally { busy = false; TickUi(); } }
         Task RunReceiverOperation(Action action)
@@ -385,7 +386,7 @@ namespace PhaseCurrentHost
             status.Text = s.Bytes > 0 && s.Blocks == 0 ? s.Diagnosis + "  |  " + kb.ToString("F1") + " kB/s  |  请查看“原始接收 / 诊断”" :
                 s.State + "  |  " + kb.ToString("F1") + " kB/s · " + hz.ToString("F0") + " 组/s  |  " + age + "  |  无效帧 " + s.InvalidPayloads + (s.Recording ? "  |  ● 录波中" : "") + " · 只接收";
             if (tabs.SelectedIndex == 1 && !freezeTable.Checked)
-            { rows = Receiver.RecentFrame((FrameKind)tableFrame.SelectedIndex, 512); table.RowCount = rows.Length; table.Invalidate(); if (rows.Length > 0 && tabs.SelectedIndex == 1) table.FirstDisplayedScrollingRowIndex = Math.Max(0, rows.Length - Math.Max(1, table.DisplayedRowCount(false))); }
+            { rows = Receiver.Recent(512); table.RowCount = rows.Length; table.Invalidate(); if (rows.Length > 0 && tabs.SelectedIndex == 1) table.FirstDisplayedScrollingRowIndex = Math.Max(0, rows.Length - Math.Max(1, table.DisplayedRowCount(false))); }
         }
         public void ShowDataTab() { tabs.SelectedIndex = 1; TickUi(); }
         public void ShowCurveTab() { tabs.SelectedIndex = 0; }

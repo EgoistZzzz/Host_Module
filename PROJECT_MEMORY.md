@@ -1,8 +1,53 @@
 # Host_Module 项目记忆
 
-更新日期：2026-12-11。仓库：https://github.com/EgoistZzzz/Host_Module ，默认分支 `main`。本文件是唯一完整的项目记忆，集中保存架构、决策、构建和交接状态。AGENTS.md 仅作为自动化开发入口；不再维护另一份 HANDOFF。接续开发先读本文和 README，再核对相关实际源码与结果；后续明确用户指令优先。
+[仓库](https://github.com/EgoistZzzz/Host_Module) · [使用说明](README.md) · [开发与验证](CONTRIBUTING.md) · [构建参数](docs/BUILD.md) · [发布步骤](docs/GITHUB.md)
 
-## 工程边界
+这是唯一完整交接。先看工作状态和相关模块，再读源码、对应测试和本次结果。历史记录只说明当时的版本。后续用户明确指令优先。
+
+## 当前工作状态
+
+| 项目 | 记录 |
+|---|---|
+| 更新 | 2026-12-14，v0.4.1 |
+| 基线 | 本轮基于 main 的 v0.4.0（6e84c39）。接手先运行 `git status -sb` 和 `git log -1 --oneline` 核对 |
+| 本轮范围 | 主窗口缩放、单路 JustFloat、仪表状态、维护流程。CAN 运动状态机和报文保持原样 |
+| 验证 | 隔离副本执行 BuildAll.ps1 -Test -Offline，132 项 CAN、78 项 USART、3 项 Rust 通过。display、style、完整 ui（含 module）模拟通过。未打开实机串口或 USB。此前验证见本机 tests/results/host-review-20261212。发布构建另执行 BuildAll.ps1 -Test -Package -Offline，构建日志为 dist/build-logs/20261214_115014_742_af6730.log |
+| 下一步 | 对照实际 2K 屏幕和不同 DPI 双屏，确认首次启动、移动窗口、退出重开和录波按钮显示 |
+
+### 本轮变更与证据
+
+| 问题 | 处理 | 回归入口 |
+|---|---|---|
+| 工具栏残留 96 DPI 尺寸，录波按钮和反馈单位裁字 | 共用文字测量，空间不足换行。增加跟随 Windows 和固定比例 | MainForm.DisplaySmoke.cs · CheckUsartCurveActions、CheckScaleOptions |
+| 手动 150% 重新打开时，图窗尺寸会重复放大 | 保存绘图坐标所用的 DPI，按目标布局换算 | CheckScaleOptions 关闭和重开窗口，核对图窗位置和大小 |
+| 切换数据源时冻结表格可能保留上次的行 | 按数据源重置表格和计数。删除旧协议分流、重复序号跟踪和单项菜单 | MainForm.Module.cs 从 64 路切换至 1 路，tests/USART 的动态通道、缓存与计时测试 |
+| 扭矩仪首包无响应一直显示等待，断点判断依赖提示文本 | 通信层报告枚举状态，界面负责文案与曲线断点 | tests/Tests.cs · TestTorqueMeter 的 TCP 回环、超时恢复和重连 |
+
+### 尚待实机确认
+
+- 同一台架工况复测 CiH408 使能时序与过流现象。位置不到位、零点返回失败、故障复位缺失仍保留为待查事项。
+- 独立验收速度及位置波形、扭矩功率仪串口和网口的单位与读数、DSLogic 实时 USB。模拟、回放和 TCP 回环分别记录。
+- 固件版本查询、复位与实际安装需分别取得目标板证据。天工 2.0 40H 28.00.20.98 调试流按用户决定暂缓。
+
+## 按任务定位
+
+| 任务 | 实现与职责 | 首选验证 |
+|---|---|---|
+| 窗口、缩放、配置 | [显示](src/MainForm.Display.cs)、[布局](src/MainForm.Layout.cs)、[持久化](src/MainForm.Persistence.cs)、[图窗布局](src/Usart/CurveView.Persistence.cs) | display、style、ScopePlotTests |
+| 运动与协议 | [工作线程](src/HostWorker.cs) → [状态机](src/MotorSession.cs) → [协议](src/Protocol.cs)，[波形](src/MotionWaveform.cs) | tests/Tests.cs、完整 UI 模拟 |
+| 版本与升级 | [镜像](src/FirmwareImage.cs)、[识别](src/FirmwareVersionDetector.cs)、[升级事务](src/FirmwareUpgrade.cs) | 模拟升级、超时和中断 |
+| 串口输入与时间 | [接收](src/Usart/Receiver.cs) → [解码](src/Usart/Protocol.cs) → [样本与缓存](src/Usart/CurrentData.cs) | DynamicChannelTests、TimerTimeTests |
+| 示波器与录波 | [曲线](src/Usart/CurveView.cs)、[绘图](src/Usart/CurrentPlot.cs)、[录波](src/Usart/CsvRecorder.cs)、[暂存](src/Usart/UsartView.Staging.cs) | ScopePlotTests、module 模拟 |
+| 仪表与混合曲线 | [采集](src/TorqueMeter.cs) → [界面](src/MainForm.TorqueMeter.cs) → [主机信号](src/ReferenceHistory.cs) | TestTorqueMeter、MainForm.WaveMeterSmoke |
+| DSLogic | [USB 桥接](native/dslogic-bridge/src/main.rs)、[UART 位解码](src/Usart/LogicUartDecoder.cs) | Rust 测试、DslogicTests |
+
+## 记录规则
+
+- 当前状态只留一份。未发布工作在本轮表内更新，同一问题维护一行，写清现象、决定、验证入口和未覆盖范围。完成的待办移出当前列表。
+- 长期行为按下方模块维护。面向用户的操作写 README，开发约定写 CONTRIBUTING，构建与发行命令在 docs。日志、录波、机器设置及截图留在本地。
+- 发布后把本轮摘要归入历史，关联真实标签、提交和验收范围。下一轮另开当前表。尚未发布的改动不能写进既有发行记录。
+
+## 维护范围
 
 - 统一上位机在 Host_Module 开发。历史 Host_CANFD/Host_USART 是参考，不默认回写。
 - 独立 C# 5 / .NET Framework 4.8 / WinForms / x64；主程序 MotorHost.exe。不是 Cangaroo 源码分支。
@@ -13,7 +58,7 @@
 - 冻结目录内禁止修改、新增、删除、移动、格式化、清理、迁移、原地编译及启动可能写配置/产物的工具；不移除只读属性。普通修复/构建要求不解除保护，只有用户明确解锁才可重新评估。
 - 开发在用户指定的可写副本进行；保留源码、日志和历史证据，不通过重建 Origin 基线掩盖差异，不擅自删除基线外 Readme.txt。
 
-## 构建与发行
+## 构建与发行约定
 
 - `Build.cmd` 等价于 `BuildAll.ps1 -Test -Package`：预检、C#、Rust MSVC、测试、源码/便携 ZIP。
 - `BuildAll.ps1` 默认构建 C# + Rust；可用 `-Test`、`-Package`、`-Offline`、`-CsOnly`。完整便携包不能与 CsOnly 组合。
@@ -24,7 +69,7 @@
 - 构建日志和状态 JSON 在 dist/build-logs。失败返回错误，不继续后续打包；已验证 C#/Rust 编译失败时旧 ZIP 保留。
 - 源码放 Git，完整便携包放 Releases。日志、录波、配置、编译缓存、历史归档和测试过程不提交。
 - 用户计划后续公开仓库：README 和发行说明面向外部使用者，不写死当前可见性；修改说明不代表更改仓库可见性。公开分发前须确认项目整体许可证和 DSLogic 参考模块授权，见 THIRD_PARTY_NOTICES。
-- 用户要求上传 Git 时同步发布正式 Release：[v0.2.0](https://github.com/EgoistZzzz/Host_Module/releases/tag/v0.2.0) 对应提交 `89740dae0e32279461b674c36927060c373a6feb`，包括 CAN 协议、固件工具与显示适配；此前设置和布局持久化版本为 v0.1.2，波特率校正版本为 v0.1.1。不要仅因“初版”自行标为预发布；发行说明须如实保留离线/模拟与实机验收范围。
+- 用户明确要求推送与发布时，源码、正式 Release 和便携包对应同一提交。核对标签、附件校验值和 Actions。发行说明列明验证边界。
 - 用户要求项目记忆随仓库提交，并统一到本文；原长版 AGENTS/HANDOFF 已保存在本机校验归档。整体许可证未指定，DSLogic 参考授权状态保留在 THIRD_PARTY_NOTICES；不要擅自补 MIT 授权。
 
 ## CAN 控制约定
@@ -40,6 +85,8 @@
 - 旧四种型号运行档案和专用模拟分支已移除；旧 `can.motor` 会话下标迁移到对应协议和原软件限速、限流。软件限额按具体关节额定参数设置，不代表固件或机械额定值。
 
 ### 控制与安全边界
+
+- 速度、位置、电流和力位混合在启动、切模式、切协议时均回到零参考。混合模式速度、前馈、KP 和 KD 同样归零。旧会话不恢复运动目标。发送频率及正值限速、限流保留。位置 0° 指向已设零点。
 
 - CiH408 按禁能确认、0x17 只读状态查询、使能确认、约 50 ms 后发送首条运动目标的顺序启动。收到目标模式反馈前暂时接受模式 1（已使能），该反馈不刷新 80 ms 运动状态超时。发帧时序已做离线模拟验证，台架过流待实机复测。
 - 经典 CAN 停止只取消周期和排队发送，不虚构禁能帧或使能回读；禁能状态未知。Flash 设置只写一次，需人工确认单设备已停机。VF 模式及固件未实现的功能不接入实时运动控制。
@@ -58,6 +105,8 @@
 
 ## USART 协议与时间
 
+- JustFloat 单流。SequenceTracker 管理组序号、时间、分段和 TIMER 校正。Receiver 的单个 CurrentHistory 提供曲线、冻结快照与缓存暂存。曲线以来源和下标绑定。旧会话中非零 kind 的旧协议通道跳过。CSV 的 frame_type 和 control_stride 列继续写 JustFloat 和 1，保留文件兼容性。
+
 - 2026-12-09 串口改用 VOFA+ JustFloat。每组为 1..64 个小端 float32 和帧尾 `00 00 80 7F`，没有线上序号、组率、版本字段或 CRC。实时 COM、DSLogic、模拟、录波回放和 CSV 转换共用解析器，旧 PCUR / PCMD / PCSL 解码已移除。历史录波需用原版读取。
 - 核对范围为 Firmware_Develop/TienKung_2_Develop 与 TienKung_3_Develop 的 37 份 Base / Dev debug.c。18 个 Dev 含 JustFloat 发送实现，多数 7 通道、天工 3.0 40H 为 14 通道。有发送函数的工程是否实际发流还取决于调用点。天工 2.0 40H 28.00.20.98 无调试发送实现，用户已确认先跳过该版本。
 - 默认 12,000,000 baud / 8N1、名义 20,000 组/s，DSLogic 默认 D4、100 MS/s、不反相。实机波特率按版本选择（1,152,000 / 1,200,000 / 2,500,000 / 12,000,000），名义组率需按实测输出填写。
@@ -67,13 +116,15 @@
 
 ## 扭矩功率仪
 
-- 独立串口和 TCP 接收。串口默认 9600/8N1，TCP 监听默认 4197、默认仪表 IP 192.168.2.201，均可改。配置随正常退出保存，连接需要手动开启。
+- 独立串口和 TCP 接收。MeterState 区分监听、首包等待、接收及超时。0.7 秒没有有效回包会标记超时，下一帧有效读数恢复接收。串口默认 9600/8N1，TCP 监听默认 4197、默认仪表 IP 192.168.2.201，均可改。配置随正常退出保存，连接需要手动开启。
 - 按 xSight V0.1.11.34_11 的只读查询及解码实现。周期 200 ms，查询 01 03 00 00 00 06 C5 C8。校验 RTU CRC 后按大端 signed int32 解码扭矩、转速、功率。扭矩串口 ÷100、网口 ÷10，功率 ÷10，转速不缩放。网口用 TCP 承载原始 RTU 数据。
 - 「显示测量曲线」可创建三栏共用 X 的图。通道可拖放，使用单独的有界历史和主机到达时刻，支持暂停和布局恢复。协议有分包与 CRC 反例、TCP 本机回环及界面模拟验证。现场仪表和电机运动待确认。
 
 ## 绘图、日志和界面
 
-- 显示缩放使用 .NET Framework PerMonitorV2。窗口恢复记录保存时的 DPI，并按当前屏幕换算尺寸及限制工作区。窄窗重排连接栏和日志操作区，顶部停止按钮可用，左栏控制、预览和反馈可滚动。界面自检入口为 --display-ui-smoke，检查 800×490 至 1440×930 窗口及 1280×720 工作区内的模拟 125%/150%/200% DPI 切换。
+- 主窗口使用 PerMonitorV2。右下角“跟随 Windows”根据所在屏幕自动检测，固定档为 100% / 125% / 150% / 175% / 200%。form.scalePercent 为 0 表示自动。form.dpi 记录屏幕 DPI，scope.dpi 记录绘图布局 DPI。窗口位置按屏幕计算，内容布局、绘图和命中测试使用 LayoutDpi。窗口恢复记录保存时的 DPI，并按当前屏幕换算尺寸及限制工作区。窄窗重排连接栏和日志操作区，顶部停止按钮可用，左栏控制、预览和反馈可滚动。界面自检入口为 --display-ui-smoke，检查 800×490 至 1440×930 窗口及 1280×720 工作区内的模拟 125%/150%/200% DPI 切换。
+
+- CAN 和 USART 工具栏共用 UiButton.ResizeToolbar，取文字实测宽高与逻辑尺寸的较大值。USART「通道曲线」的操作栏在首次显示、切页和 DPI 变化后按屏幕比例及实际文字尺寸重新布局。按钮空间不足时换行。显示自检覆盖 125%、150%、200% 以及暂停、续显和录波按钮标题。
 
 - CAN 和 USART 的连接、采集、缓存和录波独立；切页保留控制输入和实时反馈。
 - USART 初始零图窗。拖 CH/参考/反馈到空白建图，拖入现图叠加；共享 X 分栏时可新栏或选已有栏。
@@ -85,27 +136,36 @@
 - 混合曲线按电脑收发/首包到达近似对齐，不用于证明硬件延迟或同步。
 - 通信日志页提供独立 CAN/USART 自动存盘开关，默认开启，记忆在 config/logging.ini。USART 包含诊断 log 和最多 1 MiB 原始诊断片段；手动录波独立。缓存快照与新录波直接写 CSV，结束后在 records/staged 列表预览、原样另存或转换为 MATLAB MAT 与 JustFloat BIN。选中后可删除暂存及配套元数据，已另存副本保留。兼容旧 BIN 录波。CSV/MAT 保留采样时间，重建的 BIN 保存有效通道值与名义率元数据。
 - 所有文字靠左、仅竖向居中；直角细边框。左栏默认最窄、预览默认展开。紧凑的实时反馈位于最左栏的控制参数和发送预览之间，显示测量值 / 最近发送参考、模式、故障、温度和位置误差。右侧标签页占满高度。
-- 顶部电机选择/停止跨两行，CAN/USART 各自单连接切换及灯。DSLogic 设置单行无滚动条，窄窗口折入采集设置。
+- 顶部协议选择/停止跨两行，CAN/USART 各自单连接切换及灯。DSLogic 设置单行无滚动条，窄窗口折入采集设置。
 
-## v0.4.0 续接断点
+## 历史版本和证据
+
+<details>
+<summary>展开历史交接与离线验证索引</summary>
+
+### v0.4.0 · 6e84c39
 
 - 速度、位置、电流、力位混合的默认目标为零。力位混合默认速度、前馈、KP 和 KD 为零。打开程序、切换模式及切换协议均回到零参考，旧配置的运动参考不再加载。发送频率和正值限速、限流继续参与现有校验。
 - 包含速度和位置波形，以及独立串口/TCP 扭矩功率仪的三栏实时曲线。仪表协议和运动行为已离线验证，实际仪表和电机台架仍待验收。
 
-## v0.3.1 历史交接
+### v0.3.1 · 2bc3407
 
 - CiH408 的运动指令在使能确认之后发送。启动前使用 0x17 只读查询状态。台架过流仍需按同一工况实机复测。
 - 修复高 DPI 下运动参数名称、顶部连接控件、八位数波特率、CAN 曲线按钮和曲线底部状态行裁字。窗口显示及 DPI 变化时重新按目标屏幕尺寸布局。`--display-ui-smoke` 覆盖 150% 宽窗口中控件残留 96 DPI 尺寸的回归。
 - 通过根目录 `Build.cmd` 构建，GitHub 正式 Release 随同源码发布 Windows x64 便携包及校验值。桌面显示、自检和协议时序以模拟和离线测试为准。
 
-## v0.3.0 历史交接
+### v0.3.0 · 1f2b246
 
 - 本版把统一上位机的 USART 输入切换为 JustFloat。串口、DSLogic 和模拟共用有效帧解析。读取 PCUR 等历史录波时使用 v0.2.0 或对应旧版。CAN 仍按 CiH408 V1.6 / E V1.2 选择协议。固件、原厂 Bootloader 和 xSight 保持现状。
 - 本版包含左侧紧凑反馈、通道列表低闪烁刷新、暂停与续显独立计时、可配置环形缓存、CSV 录波与快照、暂存预览和删除、MAT 与 JustFloat BIN 转换。设置正常退出后持久化。重连和清理内存缓存不影响暂存文件。
 - 原机已有 COM 记录支持 12,000,000 baud / 8N1、7 通道约 20,000 组/s。近期 MATLAB 已读回模拟录波导出的 MAT。DSLogic 实时 USB、真实 CAN 运动和 Bootloader 安装仍需分别验收。天工 2.0 40H 28.00.20.98 的调试流继续按用户要求跳过。
 - v0.3.0 标签和 Release 保留对应的源码与便携包。GitHub Actions 结果须与具体提交匹配。运行日志、个人设置和录波继续保存在本机。
 
-## 证据与限制
+### v0.2.0 及更早版本
+
+[v0.2.0](https://github.com/EgoistZzzz/Host_Module/releases/tag/v0.2.0) 对应提交 `89740dae0e32279461b674c36927060c373a6feb`，包括 CAN 协议、固件工具与显示适配；此前设置和布局持久化版本为 v0.1.2，波特率校正版本为 v0.1.1。
+
+### 既有验证记录
 
 - 2026-12-10 v0.3.0 的隔离构建通过 123 项 CAN、77 项 USART 和 3 项 Rust 测试。模块、CAN 控制与升级模拟、便携版样式和 DPI 自检通过，覆盖了运行中删除暂存、保留已另存副本、录波写盘和缓存时长重连。此次发布验证未打开真实串口或 USB，也未驱动电机或烧录。
 - 2026-12-08 上传前，以隔离源码副本执行 `BuildAll.ps1 -Test -Offline`：当时 121 项 CAN、149 项 USART 和 3 项 Rust 测试通过；`--ui-smoke` 覆盖协议选择与模拟升级，`--display-ui-smoke` 通过。记录位于 `tests/results/git-upload-20261208`；未打开真实串口/USB，未进行电机运动或固件烧录。
@@ -123,3 +183,5 @@
 - 这些是离线/模拟/合成 DSL/BIN 证据，不继承其他 Host 工程的实机验收。
 - 当前仍需独立实机验证；原位置不到位、零点返回失败、故障复位缺失等不能宣称已解决。
 - dist 包含可检查 ZIP/校验值/审计 JSON；tests/results/latest 为本地精简结果；archive 保留校验后的历史。它们不会随 Git 源码提交。
+
+</details>

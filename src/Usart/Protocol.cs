@@ -3,14 +3,9 @@ using System.IO;
 
 namespace PhaseCurrentHost
 {
-    public enum FrameKind { Fast, Medium, Slow }
-
-    // Channel labels follow the order transmitted by firmware.
     public static class FrameLayout
     {
-        public static string Magic(FrameKind kind) { return "JustFloat"; }
-        public static int Stride(FrameKind kind) { return kind == FrameKind.Fast ? 1 : kind == FrameKind.Medium ? 2 : 200; }
-        public static string[] Columns(FrameKind kind, int channels = 0)
+        public static string[] Columns(int channels)
         {
             var names = new string[channels];
             for (int i = 0; i < channels; i++) names[i] = "CH" + i;
@@ -24,15 +19,11 @@ namespace PhaseCurrentHost
         public uint FirstIndex;
         public int Version = WireProtocol.NoWireVersion;
         public bool BreakBefore;
-        public readonly FrameKind Kind;
         public readonly int ChannelCount;
         public readonly float[] Values;
         public int SampleCount { get { return Values.Length / ChannelCount; } }
-        public int SampleStride { get { return FrameLayout.Stride(Kind); } }
-        public CurrentBlock() : this(32) { }
-        public CurrentBlock(int count) : this(count, 3, FrameKind.Fast) { }
-        public CurrentBlock(int count, int channels, FrameKind kind)
-        { Kind = kind; ChannelCount = channels; Values = new float[count * channels]; }
+        public CurrentBlock(int count = 32, int channels = 3)
+        { ChannelCount = channels; Values = new float[count * channels]; }
     }
 
     public static class WireProtocol
@@ -106,13 +97,12 @@ namespace PhaseCurrentHost
         uint nextIndex;
         bool breakBefore;
         public long Bytes, Blocks, Samples, ValidBytes, InvalidPayloads, NoiseBytes, NonfiniteSamples;
-        public readonly long[] StreamBlocks = new long[3], StreamSamples = new long[3];
-        public readonly int[] StreamChannels = new int[3];
+        public int Channels;
         public string LastFailure = "";
         public int BufferedBytes { get { return count; } }
 
         public double ExpectedBytesPerSecond(double nominalRate)
-        { return StreamChannels[0] == 0 ? 0 : nominalRate * (StreamChannels[0] + 1) * 4; }
+        { return Channels == 0 ? 0 : nominalRate * (Channels + 1) * 4; }
 
         public void Feed(byte[] bytes, int offset, int length, Action<CurrentBlock> accept)
         {
@@ -142,7 +132,7 @@ namespace PhaseCurrentHost
                 return;
             }
             int channels = payload / 4;
-            var block = new CurrentBlock(1, channels, FrameKind.Fast) { FirstIndex = nextIndex++, BreakBefore = breakBefore };
+            var block = new CurrentBlock(1, channels) { FirstIndex = nextIndex++, BreakBefore = breakBefore };
             for (int i = 0; i < channels; i++)
             {
                 int p = i * 4;
@@ -151,7 +141,7 @@ namespace PhaseCurrentHost
             }
             foreach (float value in block.Values) if (!WireProtocol.Finite(value)) { NonfiniteSamples++; break; }
             ValidBytes += count;
-            StreamBlocks[0]++; StreamSamples[0]++; StreamChannels[0] = channels;
+            Channels = channels;
             Blocks++; Samples++;
             ResetFrame(); breakBefore = false;
             accept(block);

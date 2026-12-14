@@ -48,7 +48,7 @@ namespace PhaseCurrentHost
         }
         void LayoutCaptureSettings()
         {
-            int pad = (int)Math.Round(8 * DeviceDpi / 96f), row = (int)Math.Round(34 * DeviceDpi / 96f);
+            int pad = (int)Math.Round(8 * MotorHost.DisplayLayout.DpiFor(this) / 96f), row = (int)Math.Round(34 * MotorHost.DisplayLayout.DpiFor(this) / 96f);
             int width = Math.Max(FieldGroupWidth(sampleRateField), LogicOptionsWidth()) + pad * 2;
             captureSettingsPanel.Size = new Size(width, row * 2 + pad * 2);
             sampleRateField.Location = new Point(pad, pad);
@@ -63,6 +63,8 @@ namespace PhaseCurrentHost
             ConnectionBar.SuspendLayout(); serialOptions.SuspendLayout(); commonOptions.SuspendLayout(); logicOptions.SuspendLayout();
             try
             {
+                Font = ConnectionBar.Font;
+                captureSettingsPanel.Font = Font;
                 SizeField(source.Parent, 160, dpi);
                 SizeField(ports.Parent, 112, dpi);
                 SizeField(baud.Parent, 124, dpi);
@@ -70,7 +72,7 @@ namespace PhaseCurrentHost
                 SizeField(logicChannelField, 64, dpi);
                 SizeField(logicRate.Parent, 72, dpi);
                 foreach (Label label in new[] { (Label)baudField.Controls[0], (Label)sampleRateField.Controls[0], logicChannelLabel, logicRateLabel })
-                    AlignConnectionLabel(label, label.Font, dpi);
+                    AlignConnectionLabel(label, Font, dpi);
                 int logicMargin = MotorHost.DisplayLayout.Pixels(2, dpi);
                 logicChannelLabel.Margin = logicRateLabel.Margin = new Padding(logicMargin, 0, logicMargin, 0);
                 logicChannelField.Margin = logicRate.Parent.Margin = new Padding(logicMargin);

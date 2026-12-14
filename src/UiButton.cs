@@ -24,7 +24,10 @@ namespace MotorHost
 
         internal static void ResizeToolbar(Button button, int dpi, int logicalWidth = 80)
         {
-            button.Size = new Size(DisplayLayout.Pixels(logicalWidth, dpi), DisplayLayout.Pixels(30, dpi));
+            Size caption = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty,
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            button.Size = new Size(Math.Max(DisplayLayout.Pixels(logicalWidth, dpi), caption.Width + DisplayLayout.Pixels(12, dpi)),
+                Math.Max(DisplayLayout.Pixels(30, dpi), caption.Height + DisplayLayout.Pixels(4, dpi)));
             int x = DisplayLayout.Pixels(3, dpi), y = DisplayLayout.Pixels(2, dpi);
             button.Margin = new Padding(x, y, x, y);
         }

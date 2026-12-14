@@ -19,7 +19,7 @@ namespace MotorHost
             panel.Controls.Add(model); panel.Controls.Add(edit); panel.Controls.Add(arrow);
             model.SetBounds(-2000, -2000, 0, 0);
             Action layout = delegate {
-                float scale = panel.DeviceDpi / 96f;
+                float scale = DisplayLayout.DpiFor(panel) / 96f;
                 int padding = (int)Math.Round(8 * scale), arrowWidth = (int)Math.Round(22 * scale);
                 arrow.SetBounds(Math.Max(1, panel.Width - arrowWidth - 1), 1, arrowWidth, Math.Max(1, panel.Height - 2));
                 int editHeight = Math.Max(edit.Font.Height, TextRenderer.MeasureText("Ag", edit.Font, Size.Empty, TextFormatFlags.NoPadding).Height) + 2;

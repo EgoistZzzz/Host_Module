@@ -51,7 +51,7 @@ namespace PhaseCurrentHost
         public bool SelectPointAt(Point point)
         {
             if (HitTest(point) != PhaseCurrentHost.PlotZoomRegion.PlotArea) return false;
-            double bestDistance = Math.Pow(8 * DeviceDpi / 96.0, 2);
+            double bestDistance = Math.Pow(8 * MotorHost.DisplayLayout.DpiFor(this) / 96.0, 2);
             ScopeSeries bestSeries = null; CurrentSample bestSample = default(CurrentSample);
             foreach (var series in Series) {
                 RectangleF plot = PlotBounds(series);
@@ -93,13 +93,13 @@ namespace PhaseCurrentHost
             if (index < 0 || index >= annotations.Count || !SampleVisible(annotations[index].Sample, annotations[index].Series)) return RectangleF.Empty;
             using (Graphics graphics = CreateGraphics()) {
                 string label;
-                return LabelBounds(graphics, ClientRectangle, DeviceDpi / 96f, annotations[index], out label);
+                return LabelBounds(graphics, ClientRectangle, MotorHost.DisplayLayout.DpiFor(this) / 96f, annotations[index], out label);
             }
         }
         ScopeAnnotation AnnotationAt(Point point)
         {
             if (annotations.Count == 0) return null;
-            float scale = DeviceDpi / 96f;
+            float scale = MotorHost.DisplayLayout.DpiFor(this) / 96f;
             foreach (var item in annotations) {
                 if (!SampleVisible(item.Sample, item.Series)) continue;
                 PointF anchor = SampleLocation(item.Sample, item.Series, PlotBounds(item.Series));

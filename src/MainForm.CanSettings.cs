@@ -91,7 +91,7 @@ namespace MotorHost
         void ShowCanSettingRow(int row, bool visible)
         {
             if (canSettingsGrid == null) return;
-            canSettingsGrid.RowStyles[row].Height = visible ? 36 * DeviceDpi / 96f : 0;
+            canSettingsGrid.RowStyles[row].Height = visible ? 36 * LayoutDpi / 96f : 0;
             foreach (Control child in canSettingsGrid.Controls)
                 if (canSettingsGrid.GetRow(child) == row) child.Visible = visible;
         }

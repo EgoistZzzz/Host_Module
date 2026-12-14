@@ -308,13 +308,19 @@ public static class HostTests
         Test("meter TCP server polls through a loopback instrument and accepts a reconnect", delegate {
             using (var stop = new CancellationTokenSource())
             using (var listening = new ManualResetEventSlim())
+            using (var timeout = new AutoResetEvent(false))
+            using (var receiving = new AutoResetEvent(false))
             using (var measured = new AutoResetEvent(false))
             {
                 var listener = new TcpListener(IPAddress.Loopback, 0);
                 TorqueReading last = null;
                 var worker = Task.Run(() => TorqueMeter.ReadNetwork(listener, IPAddress.Loopback,
                     value => { last = value; measured.Set(); },
-                    status => { if (status.StartsWith("等待仪表接入", StringComparison.Ordinal)) listening.Set(); }, stop.Token));
+                    status => {
+                        if (status == MeterState.Listening) listening.Set();
+                        if (status == MeterState.TimedOut) timeout.Set();
+                        if (status == MeterState.Receiving) receiving.Set();
+                    }, stop.Token));
                 try
                 {
                     Assert(listening.Wait(2000), "meter listener did not start");
@@ -328,10 +334,13 @@ public static class HostTests
                             var request = new byte[8];
                             for (int i = 0; i < request.Length; i++) request[i] = (byte)stream.ReadByte();
                             Equal(BitConverter.ToString(request), "01-03-00-00-00-06-C5-C8");
+                            if (session == 0) Assert(timeout.WaitOne(2000), "missing first reply did not time out");
                             var frame = MeterFrame();
                             stream.Write(frame, 0, 4); stream.Write(frame, 4, frame.Length - 4);
                             Assert(measured.WaitOne(2000), "no decoded loopback sample");
+                            Assert(receiving.WaitOne(1000), "valid response did not restore receiving state");
                             Equal(last.TorqueNm, -123.4);
+                            if (session == 0) Assert(timeout.WaitOne(2000), "lost meter connection did not mark a gap");
                         }
                     }
                 }

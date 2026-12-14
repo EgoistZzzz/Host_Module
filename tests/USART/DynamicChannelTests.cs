@@ -48,7 +48,7 @@ public static class DynamicChannelTests
             {
                 Feed(r, Frame(7, 2));
                 Feed(r, Frame(14, 2));
-                Check(r.Stats().Samples == 4 && r.Stats().FastChannels == 14 && r.Stats().ValidBytes == 184, "layout or stats");
+                Check(r.Stats().Samples == 4 && r.Stats().Channels == 14 && r.Stats().ValidBytes == 184, "layout or stats");
                 var cache = r.CacheSnapshot();
                 Check(cache[2].BreakBefore && Math.Abs(cache[1].Seconds - cache[0].Seconds - .00005) < 1e-12, "nominal time or gap");
                 Check(r.Stats().Summary().Contains("wire_sequence=none"), "device sequence invented");
@@ -212,14 +212,14 @@ public static class DynamicChannelTests
             }
         });
         test("JustFloat max-channel decoder and sample cache sustain full-rate input", delegate {
-            var watch = Stopwatch.StartNew(); var parser = new StreamParser(); var sequence = new StreamSequenceTracker(20000);
+            var watch = Stopwatch.StartNew(); var parser = new StreamParser(); var sequence = new SequenceTracker(20000);
             var history = new CurrentHistory(); var bytes = Frame(64, 32);
             for (int group = 0; group < 1250; group++)
                 parser.Feed(bytes, 0, bytes.Length, delegate(CurrentBlock b) { history.Add(sequence.Decode(b)); });
             Check(parser.Samples == 40000 && parser.BufferedBytes == 0 && watch.Elapsed.TotalSeconds < 2, "cannot sustain 20k rows/s");
         });
         test("CH selected-channel decimation keeps a high-index impulse without NaN from another channel", delegate {
-            var block = new CurrentBlock(2000, 12, FrameKind.Fast) { Version = 4 };
+            var block = new CurrentBlock(2000, 12) { Version = 4 };
             for (int i = 0; i < 2000; i++) block.Values[i * 12] = float.NaN;
             block.Values[1000 * 12 + 11] = 999;
             var history = new CurrentHistory(3000); history.Add(new SequenceTracker(20000).Decode(block));
@@ -236,22 +236,22 @@ public static class DynamicChannelTests
         });
         test("CH catalog starts blank, supports high indexes and preserves frozen bindings across a smaller layout", delegate {
             using (var view = new UsartView()) {
-                var scope = view.Curves; var signal = new ScopeChannel(FrameKind.Fast, 11);
+                var scope = view.Curves; var signal = new ScopeChannel(11);
                 Check(scope.Windows.Count == 0 && scope.BeginChannelDrag(signal) == null, "unseen signal present");
                 Feed(view.Receiver, Frame(12, 32)); scope.RefreshData();
-                Check(scope.Browser.Count(FrameKind.Fast) == 12 && scope.Windows.Count == 0, "auto-created charts");
+                Check(scope.Browser.Count == 12 && scope.Windows.Count == 0, "auto-created charts");
                 var first = scope.BindChannel(signal, null, Point.Empty);
                 scope.BindChannel(signal, first, Point.Empty);
                 Check(first.Chart.Series.Count == 1 && first.Chart.Series[0].Samples.Last().Value(11) == 11003.875f, "duplicate or remapped CH11");
                 scope.SetPaused(true); Feed(view.Receiver, Frame(1, 32)); scope.RefreshData();
-                Check(scope.Browser.Count(FrameKind.Fast) == 12 && first.Chart.Series[0].Available, "pause mixed in live schema");
+                Check(scope.Browser.Count == 12 && first.Chart.Series[0].Available, "pause mixed in live schema");
                 scope.SetPaused(false);
-                Check(scope.Browser.Count(FrameKind.Fast) == 1 && scope.Windows.Count == 1 && !first.Chart.Series[0].Available &&
+                Check(scope.Browser.Count == 1 && scope.Windows.Count == 1 && !first.Chart.Series[0].Available &&
                     scope.BeginChannelDrag(signal) == null, "missing live channel was rebound");
                 Feed(view.Receiver, Frame(12, 32)); scope.RefreshData();
                 Check(first.Chart.Series[0].Available && first.Chart.Series[0].Samples.Last().Value(11) == 11003.875f, "returning channel failed");
                 scope.ClearLayout();
-                Check(scope.Windows.Count == 0 && scope.Browser.Count(FrameKind.Fast) == 12 && view.Receiver.AllCacheSnapshot().Length == 96, "layout clear erased data");
+                Check(scope.Windows.Count == 0 && scope.Browser.Count == 12 && view.Receiver.CacheSnapshot().Length == 96, "layout clear erased data");
             }
         });
         test("CH refresh redraws changed numeric cells only and preserves the selected channel", delegate {
@@ -261,32 +261,32 @@ public static class DynamicChannelTests
                 var tree = (TreeView)browser.Controls.Find("UsartSignals", true)[0];
                 Check(tree.Handle != IntPtr.Zero, "native channel tree unavailable");
                 var sample = new CurrentSample { ChannelCount = 7, RawValues = new float[7] };
-                browser.UpdateGroup(FrameKind.Fast, 7, sample);
+                browser.UpdateGroup(7, sample);
                 tree.SelectedNode = tree.Nodes[6];
                 var selected = tree.SelectedNode;
                 var areas = new List<Rectangle>();
                 tree.Invalidated += delegate(object sender, InvalidateEventArgs e) { areas.Add(e.InvalidRect); };
-                for (int refresh = 0; refresh < 12; refresh++) browser.UpdateGroup(FrameKind.Fast, 7, sample);
+                for (int refresh = 0; refresh < 12; refresh++) browser.UpdateGroup(7, sample);
                 Check(areas.Count == 0, "unchanged or paused USART data redraws the channel list");
 
                 sample.RawValues = new[] { 0f, 0f, 0f, 0f, 0f, 0f, 1.234561f };
-                browser.UpdateGroup(FrameKind.Fast, 7, sample);
+                browser.UpdateGroup(7, sample);
                 Rectangle row = selected.Bounds;
                 Check(areas.Count == 1 && areas[0].Top == row.Top && areas[0].Height == row.Height && areas[0].Left > row.Right,
                     "changed sample redraws outside its numeric cell");
 
                 areas.Clear();
                 sample.RawValues = new[] { 0f, 0f, 0f, 0f, 0f, 0f, 1.234562f };
-                browser.UpdateGroup(FrameKind.Fast, 7, sample);
+                browser.UpdateGroup(7, sample);
                 Check(areas.Count == 0 && tree.SelectedNode == selected, "equivalent text repaints or loses selection");
-                browser.UpdateGroup(FrameKind.Fast, 2, null);
+                browser.UpdateGroup(2, null);
                 Check(tree.Nodes.Count == 2, "channel count changes no longer update the list");
             }
         });
         test("CH flat list starts one drag from the signal label or value and ignores right-click", delegate {
             using (var browser = new ChannelBrowser()) {
                 browser.Size = new Size(180, 480); browser.CreateControl();
-                browser.UpdateGroup(FrameKind.Fast, 9, null);
+                browser.UpdateGroup(9, null);
                 var tree = (TreeView)browser.Controls.Find("UsartSignals", true)[0];
                 var sent = new List<ScopeChannel>();
                 browser.DragSignal += delegate(ScopeChannel key, Control source) { Check(source == tree, "wrong drag origin"); sent.Add(key); };
@@ -304,7 +304,7 @@ public static class DynamicChannelTests
                 down.Invoke(tree, new object[] { new MouseEventArgs(MouseButtons.Left, 1, valueX, y, 0) });
                 typeof(Control).GetMethod("OnMouseMove", Hidden).Invoke(tree, new object[] {
                     new MouseEventArgs(MouseButtons.Left, 0, valueX - SystemInformation.DragSize.Width - 2, y, 0) });
-                Check(sent.Count == 2 && sent.All(key => key.Equals(new ScopeChannel(FrameKind.Fast, 8))), "label/value resolved the wrong channel");
+                Check(sent.Count == 2 && sent.All(key => key.Equals(new ScopeChannel(8))), "label/value resolved the wrong channel");
             }
         });
     }

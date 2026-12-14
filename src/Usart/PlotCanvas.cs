@@ -39,6 +39,12 @@ namespace PhaseCurrentHost
             TitleBar.Text = "图 " + number;
             TitleBar.TextAlign = ContentAlignment.MiddleCenter;
             TitleBar.Font = new Font(Font, FontStyle.Bold);
+            FontChanged += delegate {
+                var previous = TitleBar.Font;
+                TitleBar.Font = new Font(Font, FontStyle.Bold);
+                Legend.Font = Font;
+                previous.Dispose();
+            };
             TitleBar.ForeColor = Color.FromArgb(48, 67, 90);
             TitleBar.BackColor = Color.FromArgb(231, 238, 248);
             TitleBar.Cursor = Cursors.SizeAll;
@@ -67,7 +73,7 @@ namespace PhaseCurrentHost
             flash.Tick += delegate { ResetHighlight(); };
         }
 
-        int Px(int logical) { return (int)Math.Round(logical * DeviceDpi / 96.0); }
+        int Px(int logical) { return (int)Math.Round(logical * MotorHost.DisplayLayout.DpiFor(this) / 96.0); }
 
         protected override void OnLayout(LayoutEventArgs e)
         {
@@ -263,7 +269,7 @@ namespace PhaseCurrentHost
             AccessibleName = "时间曲线画布";
         }
 
-        int Px(int logical) { return (int)Math.Round(logical * DeviceDpi / 96.0); }
+        int Px(int logical) { return (int)Math.Round(logical * MotorHost.DisplayLayout.DpiFor(this) / 96.0); }
         internal bool IsVisiblePoint(Point screen)
         { return Parent != null && Parent.RectangleToScreen(Parent.ClientRectangle).Contains(screen); }
         Size ViewportSize { get { return Parent == null ? ClientSize : Parent.ClientSize; } }
@@ -279,7 +285,8 @@ namespace PhaseCurrentHost
                 Size size = new Size(Math.Max(ViewportSize.Width, right), Math.Max(ViewportSize.Height, bottom));
                 if (Size != size) Size = size;
                 var viewport = Parent as Panel;
-                if (viewport != null && viewport.AutoScrollMinSize != size) viewport.AutoScrollMinSize = size;
+                var contentSize = Controls.Count == 0 ? Size.Empty : new Size(right, bottom);
+                if (viewport != null && viewport.AutoScrollMinSize != contentSize) viewport.AutoScrollMinSize = contentSize;
             } finally { updatingExtent = false; }
         }
         static int Limit(int value, int min, int max) { return Math.Max(min, Math.Min(max, value)); }

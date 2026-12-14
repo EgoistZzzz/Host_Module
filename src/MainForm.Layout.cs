@@ -52,7 +52,7 @@ namespace MotorHost
                     var font = _titleFont ?? Font;
                     var tc = _titleColor == Color.Empty ? UiTheme.Ink : _titleColor;
                     TextRenderer.DrawText(g, Title, font,
-                        new Rectangle(Padding.Left, 8, Width - Padding.Horizontal, 20),
+                        new Rectangle(Padding.Left, 0, Width - Padding.Horizontal, Padding.Top),
                         tc, TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
                             TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 }
@@ -81,7 +81,7 @@ namespace MotorHost
             public override Size GetPreferredSize(Size proposedSize)
             {
                 Size size = base.GetPreferredSize(proposedSize);
-                size.Height = Font.Height + Padding.Vertical + (int)Math.Ceiling(6 * DeviceDpi / 96f);
+                size.Height = Font.Height + Padding.Vertical + (int)Math.Ceiling(6 * DisplayLayout.DpiFor(this) / 96f);
                 return size;
             }
             protected override void OnPaint(PaintEventArgs e)
@@ -162,7 +162,8 @@ namespace MotorHost
         {
             var panel = new CardPanel { Dock = DockStyle.Fill, Title = title,
                 Padding = new Padding(12, 30, 12, 8), Margin = new Padding(0, 0, 0, 8) };
-            panel.TitleFont = new Font(Font, FontStyle.Bold);
+            panel.TitleFont = LayoutFont(LayoutDpi, true);
+            panel.FontChanged += delegate { panel.TitleFont = LayoutFont(LayoutDpi, true); };
             panel.TitleColor = UiTheme.Ink;
             panel.BackColor = UiTheme.Surface;
             return panel;
@@ -209,9 +210,16 @@ namespace MotorHost
 
         internal static Panel Choice(ComboBox box)
         {
+            ChoiceDisplayButton caption;
+            return Choice(box, out caption);
+        }
+
+        static Panel Choice(ComboBox box, out ChoiceDisplayButton caption)
+        {
             var container = new Panel { Dock = DockStyle.Fill, Margin = new Padding(2, 3, 2, 3) };
             var display = new ChoiceDisplayButton { Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat,
                 TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(9, 0, 3, 0), Margin = new Padding(0) };
+            caption = display;
             display.FlatAppearance.BorderColor = UiTheme.Border;
             box.Visible = false; box.TabStop = false; container.Controls.Add(box); container.Controls.Add(display); box.SetBounds(0, 0, 0, 0);
             Action update = delegate
@@ -233,7 +241,7 @@ namespace MotorHost
 
         static ContextMenuStrip ChoiceMenu(ComboBox box, int width)
         {
-            int dpi = box.Parent == null ? box.DeviceDpi : box.Parent.DeviceDpi;
+            int dpi = DisplayLayout.DpiFor(box);
             int rowHeight = Math.Max(DisplayLayout.Pixels(28, dpi), box.Font.Height + DisplayLayout.Pixels(12, dpi));
             int h = DisplayLayout.Pixels(3, dpi), v = DisplayLayout.Pixels(2, dpi);
             var menu = new ContextMenuStrip { Font = box.Font, AutoSize = false,
@@ -289,7 +297,7 @@ namespace MotorHost
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28)); Controls.Add(root);
             BuildConnection(root);
 
-            workspace.Size = new Size(1300, 650); workspace.Dock = DockStyle.Fill; workspace.Margin = new Padding(0);
+            workspace.FixedPanel = FixedPanel.Panel1; workspace.Size = new Size(1300, 650); workspace.Dock = DockStyle.Fill; workspace.Margin = new Padding(0);
             workspace.SplitterWidth = 10; workspace.Panel1MinSize = 0; workspace.Panel2MinSize = 0;
             workspace.BackColor = UiTheme.AppBackground; workspace.Panel1.AutoScroll = true; root.Controls.Add(workspace, 0, 1);
             leftContent.ColumnCount = 1; leftContent.RowCount = 4; leftContent.Dock = DockStyle.Top;
@@ -301,7 +309,7 @@ namespace MotorHost
             workspace.SizeChanged += delegate { ResizeWorkspace(); };
             workspace.SplitterMoved += delegate {
                 if (!resizingWorkspace && !workspace.Panel1Collapsed)
-                    preferredSidebarWidth = DisplayLayout.Scale(workspace.SplitterDistance, DeviceDpi, 96);
+                    preferredSidebarWidth = DisplayLayout.Scale(workspace.SplitterDistance, LayoutDpi, 96);
             };
             workspace.Panel1.SizeChanged += delegate { ResizeLeftPanels(); };
             tabs.Dock = DockStyle.Fill; tabs.Margin = new Padding(0, 0, 0, 4); tabs.Padding = new Point(8, 5);
@@ -316,9 +324,11 @@ namespace MotorHost
             };
             monitorTabs.SelectedIndexChanged += delegate { UpdateControlPanelVisibility(); };
 
-            var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = new Padding(0) };
+            var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Margin = new Padding(0) };
             footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 80)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
+            footer.Controls.Add(BuildScaleChoice(), 2, 0);
             status.Text = "未连接 · 可以先编辑参数"; status.Dock = DockStyle.Fill; status.TextAlign = ContentAlignment.MiddleLeft;
             status.AutoEllipsis = true; status.ForeColor = UiTheme.InkSecondary; status.Padding = new Padding(2, 0, 0, 0);
             counts.Dock = DockStyle.Fill; counts.TextAlign = ContentAlignment.MiddleRight; counts.Text = "TX 0    RX 0";
@@ -339,11 +349,11 @@ namespace MotorHost
                 if (connectionProfile != null) ResizeConnectionHub();
                 if (!workspace.Panel1Collapsed)
                 {
-                    int gap = DisplayLayout.Pixels(10, DeviceDpi);
+                    int gap = DisplayLayout.Pixels(10, LayoutDpi);
                     int space = Math.Max(0, workspace.Width - gap);
-                    var limits = DisplayLayout.PaneMinimums(space, DeviceDpi);
+                    var limits = DisplayLayout.PaneMinimums(space, LayoutDpi);
                     int split = Math.Max(limits.Width, Math.Min(space - limits.Height,
-                        DisplayLayout.Pixels(preferredSidebarWidth, DeviceDpi)));
+                        DisplayLayout.Pixels(preferredSidebarWidth, LayoutDpi)));
                     if (workspace.Panel1MinSize != limits.Width || workspace.Panel2MinSize != limits.Height ||
                         workspace.SplitterWidth != gap || workspace.SplitterDistance != split)
                     {
@@ -381,8 +391,8 @@ namespace MotorHost
 
         void ResizeConnectionHub()
         {
-            bool tall = workspace.Width < DisplayLayout.Pixels(760, DeviceDpi);
-            bool compact = workspace.Width < DisplayLayout.Pixels(940, DeviceDpi);
+            bool tall = workspace.Width < DisplayLayout.Pixels(760, LayoutDpi);
+            bool compact = workspace.Width < DisplayLayout.Pixels(940, LayoutDpi);
             connectionHub.SuspendLayout();
             try
             {
@@ -410,16 +420,16 @@ namespace MotorHost
 
         void ResizeHubColumn(int index, int logical)
         {
-            int width = DisplayLayout.Pixels(logical, DeviceDpi);
+            int width = DisplayLayout.Pixels(logical, LayoutDpi);
             if (connectionHub.ColumnStyles[index].Width != width) connectionHub.ColumnStyles[index].Width = width;
         }
 
         void MeasureConnectionRows()
         {
-            int normal = DisplayLayout.Pixels(34, DeviceDpi);
+            int normal = DisplayLayout.Pixels(34, LayoutDpi);
             int canHeight = Math.Max(normal, canConnectionHeight);
             int usartHeight = Math.Max(normal, usartConnectionHeight);
-            int titleHeight = tallConnectionHub ? DisplayLayout.Pixels(46, DeviceDpi) : 0;
+            int titleHeight = tallConnectionHub ? DisplayLayout.Pixels(46, LayoutDpi) : 0;
             float required = titleHeight + canHeight + usartHeight + connectionHub.Padding.Vertical + connectionHub.Margin.Vertical;
             float first = tallConnectionHub ? titleHeight : canHeight;
             float second = tallConnectionHub ? canHeight : usartHeight;
@@ -436,15 +446,15 @@ namespace MotorHost
             Control card = tabs.SelectedTab.Controls[0]; TableLayoutPanel grid = null;
             foreach (Control child in card.Controls) if (child is TableLayoutPanel) { grid = (TableLayoutPanel)child; break; }
             if (grid == null) return;
-            int scrollbar = DisplayLayout.Pixels(17, DeviceDpi);
+            int scrollbar = DisplayLayout.Pixels(17, LayoutDpi);
             int width = workspace.Panel1.ClientSize.Width + (workspace.Panel1.VerticalScroll.Visible ? scrollbar : 0);
             int height = workspace.Panel1.ClientSize.Height;
             string key = width + "|" + height + "|" + tabs.SelectedIndex + "|" + previewExpanded + "|" +
-                DeviceDpi + "|" + inputHint.Text + "|" + preview.Text + "|" + preview.Font.Size + "|" + modes.SelectedIndex + "|" + waveChoice.SelectedIndex;
+                LayoutDpi + "|" + inputHint.Text + "|" + preview.Text + "|" + preview.Font.Size + "|" + modes.SelectedIndex + "|" + waveChoice.SelectedIndex;
             if (key == leftLayoutKey || width < 120 || height < 1) return;
             resizingLeftPanels = true;
             try {
-                float scale = DeviceDpi / 96f;
+                float scale = LayoutDpi / 96f;
                 Func<int, Size> measure = delegate(int available) {
                     float rows = 0;
                     if (grid == motionGrid) {
@@ -467,7 +477,7 @@ namespace MotorHost
                         preview.Margin.Vertical + copy.GetPreferredSize(new Size(textWidth, 0)).Height + copy.Margin.Vertical;
                     return new Size(top, previewHeight);
                 };
-                int feedbackHeight = FeedbackRows * DisplayLayout.Pixels(22, DeviceDpi) +
+                int feedbackHeight = FeedbackRows * DisplayLayout.Pixels(22, LayoutDpi) +
                     feedbackCard.Padding.Vertical + feedbackCard.Margin.Vertical;
                 Size needed = measure(width);
                 if (needed.Width + needed.Height + feedbackHeight > height) needed = measure(width - scrollbar);
@@ -475,18 +485,18 @@ namespace MotorHost
                 workspace.Panel1.SuspendLayout(); leftContent.SuspendLayout();
                 try {
                     if (grid == motionGrid) {
-                        int desired = DisplayLayout.Pixels(136, DeviceDpi);
+                        int desired = DisplayLayout.Pixels(136, LayoutDpi);
                         foreach (Control field in motionGrid.Controls)
                         {
                             var caption = field as Label;
                             if (caption == null || motionGrid.GetColumnSpan(caption) != 1 ||
                                 motionGrid.GetColumn(caption) != 0 || MotionRowHeight(motionGrid.GetRow(caption)) == 0) continue;
                             int captionWidth = TextRenderer.MeasureText(caption.Text, caption.Font, Size.Empty,
-                                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + DisplayLayout.Pixels(5, DeviceDpi);
+                                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + DisplayLayout.Pixels(5, LayoutDpi);
                             desired = Math.Max(desired, captionWidth);
                         }
                         int gridWidth = Math.Min(motionGrid.ClientSize.Width, width - card.Padding.Horizontal - scrollbar);
-                        int labelWidth = Math.Min(desired, Math.Max(1, gridWidth - DisplayLayout.Pixels(76, DeviceDpi)));
+                        int labelWidth = Math.Min(desired, Math.Max(1, gridWidth - DisplayLayout.Pixels(76, LayoutDpi)));
                         if (motionGrid.ColumnStyles[0].Width != labelWidth) motionGrid.ColumnStyles[0].Width = labelWidth;
                         for (int row = 0; row < motionGrid.RowCount - 1; row++) motionGrid.RowStyles[row].Height = MotionRowHeight(row);
                     }
@@ -501,7 +511,7 @@ namespace MotorHost
         }
         float MotionRowHeight(int row)
         {
-            float scale = DeviceDpi / 96f;
+            float scale = LayoutDpi / 96f;
             if (row == 2) return modes.SelectedIndex == 1 && SelectedWave == MotionWaveKind.None ? 26 * scale : 0;
             if (row == 3) return modes.SelectedIndex == 1 ? 30 * scale : 0;
             if (row == 4) return modes.SelectedIndex <= 1 ? 30 * scale : 0;
@@ -584,8 +594,8 @@ namespace MotorHost
             idField.Controls.Add(idCaption); idField.Controls.Add(idInput);
             Action alignId = delegate {
                 Rectangle bounds = usart.CanIdInputBounds;
-                int inset = DisplayLayout.Pixels(6, DeviceDpi);
-                idInput.SetBounds(bounds.Left, DisplayLayout.Pixels(2, DeviceDpi), bounds.Width, bounds.Height);
+                int inset = DisplayLayout.Pixels(6, LayoutDpi);
+                idInput.SetBounds(bounds.Left, DisplayLayout.Pixels(2, LayoutDpi), bounds.Width, bounds.Height);
                 idCaption.SetBounds(inset, 0, Math.Max(1, bounds.Left - inset * 2), idField.ClientSize.Height);
             };
             idField.Layout += delegate { alignId(); };
@@ -630,10 +640,10 @@ namespace MotorHost
             globalStop.Click += delegate { RequestStop(); };
             hub.Controls.Add(globalStop, 3, 0); hub.SetRowSpan(globalStop, 2);
             usart.ConnectionBar.Layout += delegate {
-                int width = Math.Max(usart.CommonOptionsWidth - DisplayLayout.Pixels(172, DeviceDpi), usart.BaudInputBounds.Right);
+                int width = Math.Max(usart.CommonOptionsWidth - DisplayLayout.Pixels(172, LayoutDpi), usart.BaudInputBounds.Right);
                 if (width > 0)
                 {
-                    Size preferred = new Size(width, DisplayLayout.Pixels(34, DeviceDpi));
+                    Size preferred = new Size(width, DisplayLayout.Pixels(34, LayoutDpi));
                     if (idField.Size != preferred) idField.Size = preferred;
                 }
                 fitDetail();
@@ -645,11 +655,11 @@ namespace MotorHost
         Panel ConnectionLampBadge(string caption, StatusDot dot, Color foreground, Color background)
         {
             var badge = new BufferedPanel { Dock = DockStyle.Fill, BackColor = background,
-                Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 2, 6, 2) };
+                Font = LayoutFont(LayoutDpi, true), Margin = new Padding(0, 2, 6, 2) };
             badge.Controls.Add(dot);
-            badge.Layout += delegate { dot.SetBounds(DisplayLayout.Pixels(6, badge.DeviceDpi), (badge.Height - dot.Height) / 2, dot.Width, dot.Height); };
+            badge.Layout += delegate { dot.SetBounds(DisplayLayout.Pixels(6, DisplayLayout.DpiFor(badge)), (badge.Height - dot.Height) / 2, dot.Width, dot.Height); };
             badge.Paint += delegate(object sender, PaintEventArgs e) {
-                int left = dot.Right + DisplayLayout.Pixels(3, badge.DeviceDpi);
+                int left = dot.Right + DisplayLayout.Pixels(3, DisplayLayout.DpiFor(badge));
                 TextRenderer.DrawText(e.Graphics, caption, badge.Font, new Rectangle(left, 0, Math.Max(1, badge.Width - left), badge.Height), foreground,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
             };
@@ -753,9 +763,9 @@ namespace MotorHost
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             preview.Multiline = true; preview.ReadOnly = true; preview.Dock = DockStyle.Fill; preview.ScrollBars = ScrollBars.None; preview.BorderStyle = BorderStyle.None;
-            preview.BackColor = UiTheme.Surface; preview.ForeColor = UiTheme.Ink; preview.Font = new Font("Consolas", 9F); layout.Controls.Add(preview, 0, 0);
+            preview.BackColor = UiTheme.Surface; preview.ForeColor = UiTheme.Ink; preview.Font = LayoutFont(LayoutDpi, false, true); layout.Controls.Add(preview, 0, 0);
             copy.Text = "复制发送预览"; copy.Dock = DockStyle.Fill; copy.AutoSize = true; copy.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            copy.MinimumSize = new Size(0, (int)Math.Ceiling(30 * DeviceDpi / 96f)); copy.Padding = new Padding(8, 2, 8, 2);
+            copy.MinimumSize = new Size(0, (int)Math.Ceiling(30 * LayoutDpi / 96f)); copy.Padding = new Padding(8, 2, 8, 2);
             copy.TextAlign = ContentAlignment.MiddleCenter; copy.Margin = new Padding(0, 4, 0, 2);
             copy.Click += delegate { if (preview.Text.Length > 0) try { Clipboard.SetText(preview.Text); } catch (Exception ex) { AddLog(ex.Message); } }; layout.Controls.Add(copy, 0, 1); card.Controls.Add(layout); layout.Visible = previewExpanded;
             preview.SizeChanged += delegate { ResizeLeftPanels(); };
@@ -791,18 +801,17 @@ namespace MotorHost
             var layout = new TableLayoutPanel {
                 Dock = DockStyle.Fill, ColumnCount = 2, RowCount = FeedbackRows, Margin = Padding.Empty
             };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 41));
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 59));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             Label[] values = { feedbackPosition, feedbackSpeed, feedbackIq, feedbackMode, feedbackFault, feedbackTemperature, positionError };
             string[] captions = { "输出轴角度 (°)", "输出轴转速 (rpm)", "Iq (A)", "模式", "故障", "电机 / MOS", "位置误差" };
-            var numberFont = new Font(Font, FontStyle.Bold);
-            feedbackCard.Disposed += delegate { numberFont.Dispose(); };
             for (int row = 0; row < FeedbackRows; row++)
             {
                 layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / FeedbackRows));
                 var caption = LabelFor(captions[row]);
                 caption.ForeColor = UiTheme.Muted;
-                caption.AutoEllipsis = true;
+                caption.AutoSize = true;
+                caption.Margin = new Padding(0, 0, 6, 0);
                 layout.Controls.Add(caption, 0, row);
                 var value = values[row];
                 value.Text = row < 3 ? "— / —" : "—";
@@ -811,7 +820,6 @@ namespace MotorHost
                 value.AutoEllipsis = true;
                 value.TextAlign = ContentAlignment.MiddleLeft;
                 value.ForeColor = row < 3 ? UiTheme.Muted : UiTheme.InkSecondary;
-                if (row < 3) value.Font = numberFont;
                 layout.Controls.Add(value, 1, row);
             }
             feedbackCard.Controls.Add(layout);
@@ -870,9 +878,9 @@ namespace MotorHost
                 menu.Show(compactOptions, new Point(0, compactOptions.Height));
             };
             Action fitActions = delegate {
-                bool compact = card.ClientSize.Width < DisplayLayout.Pixels(475, DeviceDpi) &&
-                    card.ClientSize.Height < DisplayLayout.Pixels(225, DeviceDpi);
-                int dpi = DeviceDpi;
+                bool compact = card.ClientSize.Width < DisplayLayout.Pixels(475, LayoutDpi) &&
+                    card.ClientSize.Height < DisplayLayout.Pixels(225, LayoutDpi);
+                int dpi = LayoutDpi;
                 int inset = DisplayLayout.Pixels(compact ? 3 : 8, dpi);
                 int row = DisplayLayout.Pixels(compact ? 24 : 30, dpi);
                 int margin = DisplayLayout.Pixels(compact ? 1 : 2, dpi);
@@ -895,8 +903,8 @@ namespace MotorHost
             logGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect; logGrid.MultiSelect = true;
             logGrid.EnableHeadersVisualStyles = false; logGrid.ColumnHeadersHeight = 32; logGrid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
             logGrid.ColumnHeadersDefaultCellStyle = new DataGridViewCellStyle { BackColor = UiTheme.SurfaceHover, ForeColor = UiTheme.Muted,
-                Font = new Font(Font, FontStyle.Bold), Padding = new Padding(3, 0, 0, 0) };
-            logGrid.DefaultCellStyle = new DataGridViewCellStyle { Font = new Font("Consolas", 9F), ForeColor = UiTheme.Ink, BackColor = UiTheme.Surface,
+                Font = LayoutFont(LayoutDpi, true), Padding = new Padding(3, 0, 0, 0) };
+            logGrid.DefaultCellStyle = new DataGridViewCellStyle { Font = LayoutFont(LayoutDpi, false, true), ForeColor = UiTheme.Ink, BackColor = UiTheme.Surface,
                 SelectionBackColor = UiTheme.AccentSoft, SelectionForeColor = UiTheme.Ink, Padding = new Padding(3, 0, 3, 0), WrapMode = DataGridViewTriState.False };
             logGrid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(250, 252, 255); logGrid.GridColor = UiTheme.Border;
             logGrid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal; logGrid.RowTemplate.Height = 27;
@@ -914,7 +922,7 @@ namespace MotorHost
         void ApplyLogTableDpi()
         {
             if (logGrid.Columns.Count < 5) return;
-            int dpi = DeviceDpi;
+            int dpi = LayoutDpi;
             int[] widths = { 100, 44, 60, 40 };
             for (int i = 0; i < widths.Length; i++)
                 logGrid.Columns[i].Width = DisplayLayout.Pixels(widths[i], dpi);

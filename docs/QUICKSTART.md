@@ -6,6 +6,8 @@
 2. 双击 `MotorHost.exe`，或双击 `Start.cmd`。
 3. 选择 CAN 协议、数据源和端口，再主动连接。经典 CAN 的反馈布局和软件限速、限流需按目标关节设置。首次体验可在来源菜单选择“模拟演示”，不需要硬件。
 
+主窗口右下角可选“跟随 Windows”或固定 100%、125%、150%、175%、200%。默认自动检测当前屏幕比例，正常退出后记住选择。
+
 支持 Windows x64，需要 .NET Framework 4.8。便携包已包含主程序和 DSLogic USB 桥接，使用时无需 Visual Studio、Rust 或编译源码。不要只复制主 EXE，保留 `tools/DSLogicBridge.exe` 和 `MotorHost.exe.config`。
 
 ## 连接硬件

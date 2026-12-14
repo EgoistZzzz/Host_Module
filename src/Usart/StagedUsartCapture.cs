@@ -121,7 +121,7 @@ namespace PhaseCurrentHost
                         if (!float.TryParse(row[firstChannel + i], NumberStyles.Float, culture, out values[i]))
                             throw new InvalidDataException("USART CSV含无效通道值。");
                     yield return new CurrentSample { Seconds = time - start, SegmentSeconds = time - start,
-                        Index = index++, Kind = FrameKind.Fast, Version = WireProtocol.NoWireVersion,
+                        Index = index++, Version = WireProtocol.NoWireVersion,
                         ChannelCount = count, RawValues = values, BreakBefore = gapColumn >= 0 && row[gapColumn] == "1" };
                 }
             }

@@ -13,7 +13,18 @@ namespace PhaseCurrentHost
             internal readonly PlotCanvas Canvas = new PlotCanvas();
             internal readonly List<PlotWindow> Windows = new List<PlotWindow>();
             internal Point SavedScroll;
-            internal bool ScrollPending;
+            internal int SavedScrollDpi;
+            internal bool ScrollPending { get { return SavedScrollDpi != 0; } }
+            internal Point ScrollAt(int dpi)
+            {
+                if (!ScrollPending)
+                {
+                    Point position = ((Panel)Tab.Controls[0]).AutoScrollPosition;
+                    return new Point(-position.X, -position.Y);
+                }
+                return new Point(MotorHost.DisplayLayout.Scale(SavedScroll.X, SavedScrollDpi, dpi),
+                    MotorHost.DisplayLayout.Scale(SavedScroll.Y, SavedScrollDpi, dpi));
+            }
             internal ScopePage(string name)
             {
                 Tab = new TabPage(name) { Padding = Padding.Empty, BackColor = Color.White };
@@ -71,8 +82,9 @@ namespace PhaseCurrentHost
             if (!page.ScrollPending) return;
             BeginInvoke(new MethodInvoker(delegate {
                 if (IsDisposed || !Visible || pageTabs.SelectedTab != page.Tab || !page.ScrollPending) return;
-                page.Canvas.UpdateExtent(); ((Panel)page.Tab.Controls[0]).AutoScrollPosition = page.SavedScroll;
-                page.ScrollPending = false;
+                page.Canvas.UpdateExtent();
+                ((Panel)page.Tab.Controls[0]).AutoScrollPosition = page.ScrollAt(MotorHost.DisplayLayout.DpiFor(this));
+                page.SavedScrollDpi = 0;
             }));
         }
 

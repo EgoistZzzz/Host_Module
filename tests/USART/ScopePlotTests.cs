@@ -9,7 +9,7 @@ public static class ScopePlotTests
     static void Check(bool value, string message) { if (!value) throw new Exception(message); }
     static CurrentSample Sample(double time, uint index, float value)
     {
-        return new CurrentSample { Seconds = time, Index = index, Segment = 1, Kind = FrameKind.Fast,
+        return new CurrentSample { Seconds = time, Index = index, Segment = 1,
             ChannelCount = 1, RawValues = new[] { value }, RawOffset = 0 };
     }
     static bool HasColor(Bitmap bitmap, Point location, Color expected)
@@ -23,6 +23,24 @@ public static class ScopePlotTests
     }
     public static void Run(Action<string, Action> test)
     {
+        test("unopened scope pages rescale pending scroll positions without accumulating rounding", delegate {
+            var settings = new SessionSettings();
+            settings.Set("scope.dpi", 144);
+            settings.Set("scope.pages", 2);
+            settings.Set("scope.p0.scrollX", 150);
+            settings.Set("scope.p0.scrollY", 75);
+            settings.Set("scope.selected", 1);
+            using (var receiver = new Receiver())
+            using (var view = new CurveView(receiver))
+            {
+                view.LoadLayout(settings);
+                var saved = new SessionSettings();
+                view.SaveLayout(saved);
+                int dpi = saved.Int("scope.dpi", 0, 48, 768);
+                Check(saved.Int("scope.p0.scrollX", 0, 0, 10000) == DisplayLayout.Scale(150, 144, dpi) &&
+                    saved.Int("scope.p0.scrollY", 0, 0, 10000) == DisplayLayout.Scale(75, 144, dpi), "scroll lost on hidden page");
+            }
+        });
         test("session restores disconnected device settings and multi-page plots before channels arrive", delegate {
             string path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(ScopePlotTests).Assembly.Location), "motorhost-session-" + Guid.NewGuid().ToString("N") + ".ini");
             try {
@@ -95,7 +113,7 @@ public static class ScopePlotTests
             value.Speed = float.NaN; history.Add(100.03, value); Check(history.Count == 2, "nonfinite feedback accepted");
             value.Speed = 3; history.Add(101, value); Check(history.Last.Value.BreakBefore, "feedback gap joined");
             Check(!ScopeChannel.Feedback(1).Equals(ScopeChannel.Reference(1)) &&
-                !ScopeChannel.Feedback(1).Equals(new ScopeChannel(FrameKind.Fast, 1)), "CAN/CH/reference collision");
+                !ScopeChannel.Feedback(1).Equals(new ScopeChannel(1)), "CAN/CH/reference collision");
             using (var receiver = new Receiver()) using (var view = new CurveView(receiver)) {
                 view.AttachFeedback(history); view.RefreshData();
                 var window = view.BindChannel(ScopeChannel.Feedback(1), null, new Point(10, 10));
@@ -188,7 +206,7 @@ public static class ScopePlotTests
                 feedback.Add(now + .001, new Feedback { Profile = MotorProfile.CiH408, Mode = 4, Position = 1, Speed = 2, Iq = 3 });
                 var window = scope.BindChannel(ScopeChannel.Reference(1), null, Point.Empty);
                 var feedbackWindow = scope.BindChannel(ScopeChannel.Feedback(1), null, Point.Empty);
-                Check(window != null && window.Chart.Series[0].Samples.Length == 1 && scope.Browser.Count(FrameKind.Fast) == 0,
+                Check(window != null && window.Chart.Series[0].Samples.Length == 1 && scope.Browser.Count == 0,
                     "reference requires a physical USART connection");
                 var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                 typeof(Receiver).GetField("replaying", flags).SetValue(receiver, true);
@@ -203,10 +221,10 @@ public static class ScopePlotTests
                 Check(object.ReferenceEquals(anchor, receiver.DisplayTime), "later packet shifted all reference timestamps");
                 scope.RefreshData();
                 Check(window.Chart.Series[0].Samples.Length == 0 && !window.Chart.Series[0].Available &&
-                    scope.Browser.Count(FrameKind.Fast) == 9 && history.Count == 1, "replay mixed live references or erased their history");
+                    scope.Browser.Count == 9 && history.Count == 1, "replay mixed live references or erased their history");
                 Check(feedbackWindow.Chart.Series[0].Samples.Length == 0 && !feedbackWindow.Chart.Series[0].Available && feedback.Count == 1,
                     "replay mixed current CAN feedback or erased its history");
-                scope.BindChannel(new ScopeChannel(FrameKind.Fast, 0), window, Point.Empty);
+                scope.BindChannel(new ScopeChannel(0), window, Point.Empty);
                 Check(window.Chart.Series[1].Samples.Length > 0 && window.Chart.Series[1].Samples[0].Value(0) == 0,
                     "reference replay isolation erased real channels");
             }
@@ -214,10 +232,10 @@ public static class ScopePlotTests
         test("reference catalog drag keeps CH identities and supports name or value without duplicate drag", delegate {
             using (var browser = new ChannelBrowser()) {
                 browser.Size = new Size(190, 500); browser.EnableReferences(); browser.CreateControl();
-                browser.UpdateGroup(FrameKind.Fast, 2, null); browser.PerformLayout();
+                browser.UpdateGroup(2, null); browser.PerformLayout();
                 var tree = (TreeView)browser.Controls.Find("CanReferenceSignals", true)[0];
-                Check(tree.Nodes.Count == 5 && browser.Count(FrameKind.Fast) == 2 &&
-                    !((ScopeChannel)tree.Nodes[1].Tag).Equals(new ScopeChannel(FrameKind.Fast, 1)), "reference/CH identity collision");
+                Check(tree.Nodes.Count == 5 && browser.Count == 2 &&
+                    !((ScopeChannel)tree.Nodes[1].Tag).Equals(new ScopeChannel(1)), "reference/CH identity collision");
                 int drags = 0; ScopeChannel received = new ScopeChannel();
                 browser.DragSignal += delegate(ScopeChannel key, Control source) { drags++; received = key; Check(source == tree, "wrong source"); };
                 var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
@@ -272,21 +290,21 @@ public static class ScopePlotTests
                 var feed = typeof(Receiver).GetMethod("Feed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
                 byte[] old = WireProtocol.EncodeFrames(4, 1, delegate { return 2; });
                 feed.Invoke(receiver, new object[] { old, old.Length });
-                var window = scope.BindChannel(new ScopeChannel(FrameKind.Fast, 0), null, Point.Empty);
+                var window = scope.BindChannel(new ScopeChannel(0), null, Point.Empty);
                 scope.SetPaused(true);
                 feed.Invoke(receiver, new object[] { old, old.Length });
                 scope.ResumeDisplay();
                 scope.RefreshData(true);
                 Check(!scope.Paused && window.Chart.StartSeconds == 0 &&
-                    window.Chart.Series[0].Samples.Length == 0 && receiver.AllCacheSnapshot().Length == 8,
+                    window.Chart.Series[0].Samples.Length == 0 && receiver.CacheSnapshot().Length == 8,
                     "resume retained old plot points or cleared capture buffer");
                 byte[] next = WireProtocol.EncodeFrames(2, 1, delegate { return 7; });
                 feed.Invoke(receiver, new object[] { next, next.Length }); scope.RefreshData(true);
                 var shown = window.Chart.Series[0].Samples;
                 Check(shown.Length == 2 && shown[0].Index == 8 && shown[0].Value(0) == 7 &&
                     Math.Abs(shown[0].Seconds - .00005) < 1e-10, "new samples were not rebased near zero");
-                Check(receiver.ContainsSample(FrameKind.Fast, shown[0], receiver.CacheSnapshot()[7].Seconds), "rebased point lost its sample identity");
-                Check(receiver.Stats().Samples == 10 && receiver.AllCacheSnapshot().Length == 10, "display restart changed receive statistics or buffer");
+                Check(receiver.ContainsSample(shown[0], receiver.CacheSnapshot()[7].Seconds), "rebased point lost its sample identity");
+                Check(receiver.Stats().Samples == 10 && receiver.CacheSnapshot().Length == 10, "display restart changed receive statistics or buffer");
             }
         });
         test("CAN catalog redraws only changed values and retains selection during periodic refresh", delegate {
@@ -321,7 +339,7 @@ public static class ScopePlotTests
         });
         test("scope sub-millisecond line and markers use one transform at normal and enlarged sizes", delegate {
             using (var plot = new CurrentPlot()) {
-                var series = new ScopeSeries(new ScopeChannel(FrameKind.Fast, 0), Color.FromArgb(38, 101, 212));
+                var series = new ScopeSeries(new ScopeChannel(0), Color.FromArgb(38, 101, 212));
                 plot.Series.Add(series);
                 var samples = new[] { Sample(97.34705, 1, 0), Sample(97.3473, 2, 1), Sample(97.34755, 3, 0) };
                 plot.SetSamples(series, samples);
@@ -343,7 +361,7 @@ public static class ScopePlotTests
         test("scope multi-point cards toggle independently and retain an exact data corner through four drag quadrants and resize", delegate {
             using (var plot = new CurrentPlot()) {
                 plot.Size = new Size(960, 480);
-                var series = new ScopeSeries(new ScopeChannel(FrameKind.Fast, 0), Color.Blue); plot.Series.Add(series);
+                var series = new ScopeSeries(new ScopeChannel(0), Color.Blue); plot.Series.Add(series);
                 var samples = new[] { Sample(.25, 1, .1f), Sample(.5, 2, 0), Sample(.75, 3, -.1f) };
                 plot.SetSamples(series, samples); plot.View.X = new PhaseCurrentHost.PlotAxisRange(0, 1); plot.View.Y = new PhaseCurrentHost.PlotAxisRange(-1, 1);
                 Point first = Point.Empty, middle = Point.Empty;
@@ -372,7 +390,7 @@ public static class ScopePlotTests
         test("scope annotations survive display decimation and expire when source history evicts the sample", delegate {
             using (var plot = new CurrentPlot()) {
                 plot.Size = new Size(800, 400);
-                var series = new ScopeSeries(new ScopeChannel(FrameKind.Fast, 0), Color.Blue); plot.Series.Add(series);
+                var series = new ScopeSeries(new ScopeChannel(0), Color.Blue); plot.Series.Add(series);
                 var sample = Sample(.5, 1, .2f); plot.SetSamples(series, new[] { sample });
                 plot.View.X = new PhaseCurrentHost.PlotAxisRange(0, 1);
                 Point at; plot.TryGetSampleLocation(series, sample, out at); plot.SelectPointAt(at);
@@ -387,8 +405,8 @@ public static class ScopePlotTests
             using (var window = new PlotWindow(1))
             using (var other = new PlotWindow(2)) {
                 window.Size = new Size(800, 600);
-                var a = window.Bind(new ScopeChannel(FrameKind.Fast, 0));
-                var b = window.Bind(new ScopeChannel(FrameKind.Fast, 1));
+                var a = window.Bind(new ScopeChannel(0));
+                var b = window.Bind(new ScopeChannel(1));
                 var left = new CurrentSample { Seconds = .05, Index = 1, Segment = 1, ChannelCount = 2, RawValues = new float[] { 1, 1000 } };
                 window.Chart.SetSamples(a, new[] { left }); window.Chart.SetSamples(b, new[] { left });
                 window.ApplySettings(.1, true, false, new PhaseCurrentHost.PlotAxisRange(0, .1),
@@ -410,9 +428,9 @@ public static class ScopePlotTests
         test("scope grouped lanes overlay on one Y axis, share manual ranges and compact empty lanes", delegate {
             using (var window = new PlotWindow(1)) {
                 window.Size = new Size(900, 550);
-                var a = window.Bind(new ScopeChannel(FrameKind.Fast, 0));
-                var b = window.Bind(new ScopeChannel(FrameKind.Fast, 1));
-                var c = window.Bind(new ScopeChannel(FrameKind.Fast, 2), 0);
+                var a = window.Bind(new ScopeChannel(0));
+                var b = window.Bind(new ScopeChannel(1));
+                var c = window.Bind(new ScopeChannel(2), 0);
                 var sample = new CurrentSample { Seconds = .2, Index = 4, Segment = 1, ChannelCount = 3, RawValues = new float[] { -2, 80, 5 } };
                 foreach (var series in window.Chart.Series) window.Chart.SetSamples(series, new[] { sample });
                 window.Chart.Stacked = true; window.Chart.UpdateYRanges();
@@ -439,9 +457,9 @@ public static class ScopePlotTests
                 }) { IsBackground = true };
                 thread.Start(); Check(ready.Wait(2000), "lock worker did not start");
                 try {
-                    ReceiverStats stats; int[] counts; double[] latest; CurrentSample[][] rows;
+                    ReceiverStats stats; int channels; CurrentSample? last;
                     var watch = System.Diagnostics.Stopwatch.StartNew();
-                    Check(!receiver.TryStats(out stats) && !receiver.TryPlotCatalog(out counts, out latest, out rows), "UI waited for a busy cache");
+                    Check(!receiver.TryStats(out stats) && !receiver.TryPlotCatalog(out channels, out last), "UI waited for a busy cache");
                     Check(watch.ElapsedMilliseconds < 200, "nonblocking reads stalled");
                 } finally { release.Set(); thread.Join(); }
                 ReceiverStats after; Check(receiver.TryStats(out after) && after.Samples == 0, "cache not readable after release");
@@ -457,7 +475,7 @@ public static class ScopePlotTests
                 parent.Layout += delegate { layouts++; };
                 for (int i = 0; i < 12; i++) {
                     stats.UpdateStatus(new ReceiverStats { Source = "DSLogic simulation", State = "接收中", LogicInput = i % 2 == 0,
-                        FastChannels = 9, Rate = 20000, Samples = 10000 + i * 20000, Bytes = 100000 + i * 730000,
+                        Channels = 9, Rate = 20000, Samples = 10000 + i * 20000, Bytes = 100000 + i * 730000,
                         LogicSamples = 1000000 + i * 1000000, UartFalseStarts = i, UartFramingErrors = i });
                     using (var image = new Bitmap(stats.Width, stats.Height)) stats.DrawToBitmap(image, stats.ClientRectangle);
                 }

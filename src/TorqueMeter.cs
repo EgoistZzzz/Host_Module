@@ -64,12 +64,14 @@ namespace MotorHost
         }
     }
 
+    internal enum MeterState { Listening, Waiting, Receiving, TimedOut }
+
     internal static class TorqueMeter
     {
         const int PollMilliseconds = 200;
         const double ResponseTimeout = .7;
 
-        internal static void ReadSerial(string port, int baud, Action<TorqueReading> received, Action<string> status, CancellationToken stop)
+        internal static void ReadSerial(string port, int baud, Action<TorqueReading> received, Action<MeterState> status, CancellationToken stop)
         {
             using (var link = new SerialPort(port, baud, Parity.None, 8, StopBits.One))
             {
@@ -83,14 +85,14 @@ namespace MotorHost
         }
 
         internal static void ReadNetwork(TcpListener listener, IPAddress instrument, Action<TorqueReading> received,
-            Action<string> status, CancellationToken stop)
+            Action<MeterState> status, CancellationToken stop)
         {
             listener.Start(1);
             try
             {
                 while (!stop.IsCancellationRequested)
                 {
-                    status("等待仪表接入 TCP " + ((IPEndPoint)listener.LocalEndpoint).Port + "…");
+                    status(MeterState.Listening);
                     while (!stop.IsCancellationRequested && !listener.Pending()) stop.WaitHandle.WaitOne(30);
                     if (stop.IsCancellationRequested) return;
                     using (var client = listener.AcceptTcpClient())
@@ -120,14 +122,14 @@ namespace MotorHost
         }
 
         static void Poll(bool serial, Func<byte[], int> read, Action<byte[]> write, Action<TorqueReading> received,
-            Action<string> status, CancellationToken stop)
+            Action<MeterState> status, CancellationToken stop)
         {
             var parser = new TorqueMeterDecoder(serial);
             var buffer = new byte[256];
             var request = TorqueMeterDecoder.Request;
-            double next = HostTime.Now, last = double.NegativeInfinity;
-            bool receiving = false;
-            status("已连接，等待仪表回包…");
+            double next = HostTime.Now, last = next;
+            var state = MeterState.Waiting;
+            status(state);
             while (!stop.IsCancellationRequested)
             {
                 double now = HostTime.Now;
@@ -135,11 +137,12 @@ namespace MotorHost
                 int count = read(buffer);
                 if (count > 0) parser.Feed(buffer, count, delegate(TorqueReading value)
                 {
-                    if (!receiving) { receiving = true; status("正在接收"); }
+                    if (state != MeterState.Receiving) status(state = MeterState.Receiving);
                     last = value.Seconds;
                     received(value);
                 });
-                if (receiving && now - last > ResponseTimeout) { receiving = false; status("仪表回包超时，继续等待…"); }
+                if (state != MeterState.TimedOut && now - last > ResponseTimeout)
+                    status(state = MeterState.TimedOut);
                 stop.WaitHandle.WaitOne(10);
             }
         }

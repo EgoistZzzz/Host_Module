@@ -72,12 +72,12 @@ namespace MotorHost
             ModuleCheck(usart.Receiver.Stats().Samples == 600000 && usart.Receiver.Stats().InvalidPayloads == 0, "性能样例接收不完整");
             usart.TickUi();
             var scope = usart.Curves;
-            var window = scope.BindChannel(new ScopeChannel(FrameKind.Fast, 0), null, new Point(10, 10));
+            var window = scope.BindChannel(new ScopeChannel(0), null, new Point(10, 10));
             window.DefaultSeconds = 30; window.RestoreDefault();
             scope.Canvas.Place(window, new Rectangle(8, 8, scope.Canvas.Width - 16, scope.Canvas.Height - 16));
             for (int channel = 1; channel < 6; channel++) {
                 var watch = Stopwatch.StartNew();
-                scope.BindChannel(new ScopeChannel(FrameKind.Fast, channel), window, Point.Empty);
+                scope.BindChannel(new ScopeChannel(channel), window, Point.Empty);
                 RecordPerformance("cache-600k", "bind-" + channel, watch.Elapsed.TotalMilliseconds);
             }
             window.Chart.Stacked = true; scope.RefreshData(true);

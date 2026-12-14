@@ -19,9 +19,7 @@ namespace PhaseCurrentHost
         public long SerialFrameErrors, SerialParityErrors;
         public int Segment, Cached, Buffered, CacheSeconds;
         public int Baud;
-        public int FastChannels, MediumChannels, SlowChannels;
-        public long FastBlocks, MediumBlocks, SlowBlocks, FastSamples, MediumSamples, SlowSamples;
-        public long FastMissing, MediumMissing, SlowMissing;
+        public int Channels;
         public double ProtocolByteRate;
         public long Samples, ValidBytes, InvalidPayloads;
         public double Rate, LastValidAge, DurationSeconds, RecordingSeconds;
@@ -71,7 +69,7 @@ namespace PhaseCurrentHost
                 if (Error != null) return "连接/接收失败：" + Error;
                 if (LogicInput && Bytes == 0) return "DSLogic 已采集 " + LogicSamples + " 点（" + LogicLevel + "），尚无 UART 字节；检查 D" + LogicChannel + "、PB6、共地、反相和两端波特率。";
                 if (Bytes == 0) return Running ? "尚未收到字节。" : "尚未接收数据。";
-                if (Blocks > 0) return "JustFloat 已接收 " + Samples + " 组 / " + FastChannels + " 通道。" +
+                if (Blocks > 0) return "JustFloat 已接收 " + Samples + " 组 / " + Channels + " 通道。" +
                     (InvalidPayloads > 0 ? "检测到 " + InvalidPayloads + " 个无效或不完整帧。" : "") +
                     (LastValidAge > 1 ? "最近无新帧。" : "");
                 if (SerialFrameErrors > 0 || SerialParityErrors > 0)
@@ -85,7 +83,7 @@ namespace PhaseCurrentHost
             var c = CultureInfo.InvariantCulture;
             return "automatic_usart_log_enabled=" + AutomaticLogging + "\r\ntime_axis=" + TimeAxis + "\r\ntimer_corrected_samples=" + TimerCorrected + "\r\ntimer_fallback_samples=" + TimerFallback +
                 "\r\nprotocol=JustFloat\r\npayload_checksum=none\r\nwire_sequence=none\r\nselected_baud=" + Baud +
-                "\r\nnominal_sample_rate=" + Rate.ToString("R", c) + "\r\nchannels=" + FastChannels +
+                "\r\nnominal_sample_rate=" + Rate.ToString("R", c) + "\r\nchannels=" + Channels +
                 "\r\nreceive_duration_s=" + DurationSeconds.ToString("F3", c) + "\r\nexpected_bytes_per_second=" + ExpectedBytesPerSecond.ToString("F1", c) +
                 "\r\nnominal_line_usage_percent=" + LineUsagePercent.ToString("F2", c) + "\r\naverage_bytes_per_second=" + AverageBytesPerSecond.ToString("F1", c) +
                 "\r\naverage_samples_per_second=" + AverageSamplesPerSecond.ToString("F1", c) +
@@ -112,9 +110,8 @@ namespace PhaseCurrentHost
         internal MotorHost.ScopeTimeAnchor DisplayTime { get { return displayTime; } }
         CurrentHistory history = new CurrentHistory();
         // 当前固件不发中低频帧；等第一帧到达后再分配对应缓存。
-        CurrentHistory mediumHistory, slowHistory;
         StreamParser parser = new StreamParser();
-        StreamSequenceTracker sequence = new StreamSequenceTracker(WireProtocol.DefaultSampleRate);
+        SequenceTracker sequence = new SequenceTracker(WireProtocol.DefaultSampleRate);
         TimerTimeSettings timerSettings = new TimerTimeSettings();
         internal TimerTimeSettings ActiveTimerSettings { get { lock (gate) return timerSettings.Copy(); } }
         readonly Stopwatch watch = Stopwatch.StartNew();
@@ -164,10 +161,10 @@ namespace PhaseCurrentHost
                 if (running || thread != null && thread.IsAlive) throw new InvalidOperationException("接收线程尚未结束。");
                 if (recorder != null) throw new InvalidOperationException("请先结束当前记录。");
                 var configuredTime = (timer ?? new TimerTimeSettings()).Copy();
-                var configuredSequence = new StreamSequenceTracker(nominalRate, configuredTime);
+                var configuredSequence = new SequenceTracker(nominalRate, configuredTime);
                 var configuredHistory = CurrentHistory.ForDuration(cacheSeconds);
                 timerSettings = configuredTime; sequence = configuredSequence; rate = nominalRate; parser = new StreamParser();
-                history = configuredHistory; mediumHistory = slowHistory = null;
+                history = configuredHistory;
                 selectedBaud = baud; started = watch.Elapsed.TotalSeconds; duration = 0;
                 lastValid = double.NegativeInfinity; error = null; stop = false; running = true; state = "正在连接…";
                 serialErrors = serialOverruns = serialFrameErrors = serialParityErrors = 0;
@@ -193,14 +190,11 @@ namespace PhaseCurrentHost
         }
         void AcceptBlock(CurrentBlock b)
         {
-            if (b.Kind == FrameKind.Medium && mediumHistory == null) mediumHistory = new CurrentHistory(600000, history.Retention);
-            if (b.Kind == FrameKind.Slow && slowHistory == null) slowHistory = new CurrentHistory(6000, history.Retention);
-            CurrentHistory destination = b.Kind == FrameKind.Fast ? history : b.Kind == FrameKind.Medium ? mediumHistory : slowHistory;
             var values = sequence.Decode(b);
-            destination.Add(values); lastValid = watch.Elapsed.TotalSeconds;
+            history.Add(values); lastValid = watch.Elapsed.TotalSeconds;
             var csv = recorder as CsvRecorder;
             if (csv != null) csv.Add(values);
-            if (b.Kind == FrameKind.Fast && !displayTime.Anchored && values.Length > 0)
+            if (!displayTime.Anchored && values.Length > 0)
                 displayTime = new MotorHost.ScopeTimeAnchor(replaying, MotorHost.HostTime.Now, values[values.Length - 1].Seconds);
         }
         void FlushPending(bool final = false) { lock (gate) parser.Flush(AcceptBlock, final); }
@@ -322,8 +316,7 @@ namespace PhaseCurrentHost
             lock (gate)
             {
                 history.Add(batch.ToArray());
-                parser.StreamChannels[0] = channels;
-                parser.StreamSamples[0] += batch.Count;
+                parser.Channels = channels;
                 parser.Samples += batch.Count;
                 lastValid = watch.Elapsed.TotalSeconds;
             }
@@ -373,44 +366,22 @@ namespace PhaseCurrentHost
         void SetState(string value) { lock (gate) state = value; }
         public void Stop()
         { stop = true; Thread t; lock (gate) t = thread; if (t != null && t != Thread.CurrentThread) t.Join(); StopRecording(); }
-        public void ClearHistory() { lock (gate) { history.Clear(); if (mediumHistory != null) mediumHistory.Clear(); if (slowHistory != null) slowHistory.Clear(); } }
-        public CurrentSample[] PlotSnapshot(double start, double end, int pixels, int channel = -1, FrameKind kind = FrameKind.Fast)
-        { lock (gate) { var h = FrameHistory(kind); return h == null ? new CurrentSample[0] : h.PlotSnapshot(start, end, pixels, channel); } }
-        CurrentHistory FrameHistory(FrameKind kind) { return kind == FrameKind.Fast ? history : kind == FrameKind.Medium ? mediumHistory : slowHistory; }
-        public int FrameChannels(FrameKind kind) { lock (gate) return parser.StreamChannels[(int)kind]; }
-        public bool ContainsSample(FrameKind kind, CurrentSample sample, double displayOrigin = 0)
-        {
-            lock (gate) { var cache = FrameHistory(kind); return cache != null && cache.Contains(sample, displayOrigin); }
-        }
-        public double FrameLatest(FrameKind kind) { lock (gate) { var h = FrameHistory(kind); return h == null ? 0 : h.Latest; } }
-        public CurrentSample[][] FrameSnapshots()
-        {
-            lock (gate) { var data = new CurrentSample[3][]; for (int i = 0; i < 3; i++) { var h = FrameHistory((FrameKind)i); data[i] = h == null ? new CurrentSample[0] : h.Snapshot(); } return data; }
-        }
+        public void ClearHistory() { lock (gate) history.Clear(); }
+        public CurrentSample[] PlotSnapshot(double start, double end, int pixels, int channel = -1)
+        { lock (gate) return history.PlotSnapshot(start, end, pixels, channel); }
+        public int Channels { get { lock (gate) return parser.Channels; } }
+        public bool ContainsSample(CurrentSample sample, double displayOrigin = 0)
+        { lock (gate) return history.Contains(sample, displayOrigin); }
         public CurrentSample[] Recent(int count) { lock (gate) return history.Recent(count); }
-        public CurrentSample[] RecentFrame(FrameKind kind, int count)
-        { lock (gate) { CurrentHistory h = kind == FrameKind.Fast ? history : kind == FrameKind.Medium ? mediumHistory : slowHistory; return h == null ? new CurrentSample[0] : h.Recent(count); } }
         internal CurrentSample[] RestartDisplay(out long sampleCount)
         {
             lock (gate)
             {
-                sampleCount = parser.StreamSamples[0];
+                sampleCount = parser.Samples;
                 return history.Recent(1);
             }
         }
         public CurrentSample[] CacheSnapshot() { lock (gate) return history.Snapshot(); }
-        public CurrentSample[] AllCacheSnapshot()
-        {
-            List<CurrentSample> values;
-            lock (gate) {
-                if (mediumHistory == null && slowHistory == null) return history.Snapshot();
-                values = new List<CurrentSample>(history.Count + (mediumHistory == null ? 0 : mediumHistory.Count) + (slowHistory == null ? 0 : slowHistory.Count));
-                values.AddRange(history.Snapshot()); if (mediumHistory != null) values.AddRange(mediumHistory.Snapshot()); if (slowHistory != null) values.AddRange(slowHistory.Snapshot());
-            }
-            // 复制后在接收锁之外排序，避免全量 CSV 导出长时间阻塞串口解析。
-            values.Sort(delegate(CurrentSample a, CurrentSample b) { int n = a.Seconds.CompareTo(b.Seconds); return n != 0 ? n : a.Kind.CompareTo(b.Kind); });
-            return values.ToArray();
-        }
         public string RawPreview() { lock (gate) return preview.Text(); }
         public double Latest { get { lock (gate) return history.Latest; } }
         internal double FirstCachedTime { get { lock (gate) return history.Count == 0 ? 0 : history.At(0).Seconds; } }
@@ -457,19 +428,17 @@ namespace PhaseCurrentHost
             if (!Monitor.TryEnter(gate)) return false;
             try { value = StatsUnsafe(); return true; } finally { Monitor.Exit(gate); }
         }
-        internal bool TryPlotCatalog(out int[] channels, out double[] latest, out CurrentSample[][] rows)
+        internal bool TryPlotCatalog(out int channels, out CurrentSample? last, bool wait = false)
         {
-            channels = null; latest = null; rows = null;
-            if (!Monitor.TryEnter(gate)) return false;
-            try {
-                channels = (int[])parser.StreamChannels.Clone(); latest = new double[3]; rows = new CurrentSample[3][];
-                for (int i = 0; i < 3; i++) {
-                    var cache = FrameHistory((FrameKind)i);
-                    latest[i] = cache == null ? 0 : cache.Latest;
-                    rows[i] = cache == null ? new CurrentSample[0] : cache.Recent(1);
-                }
+            channels = 0; last = null;
+            if (!Monitor.TryEnter(gate, wait ? Timeout.Infinite : 0)) return false;
+            try
+            {
+                channels = parser.Channels;
+                last = history.LastSample;
                 return true;
-            } finally { Monitor.Exit(gate); }
+            }
+            finally { Monitor.Exit(gate); }
         }
         ReceiverStats StatsUnsafe()
         {
@@ -484,12 +453,10 @@ namespace PhaseCurrentHost
                 DurationSeconds = running ? now - started : duration,
                 RecordingSeconds = recorder != null ? now - recordingStarted : recordingDuration,
                 Bytes = parser.Bytes, Blocks = parser.Blocks, Samples = parser.Samples, ValidBytes = parser.ValidBytes,
-                FastChannels = parser.StreamChannels[0], MediumChannels = parser.StreamChannels[1], SlowChannels = parser.StreamChannels[2], FastBlocks = parser.StreamBlocks[0], MediumBlocks = parser.StreamBlocks[1], SlowBlocks = parser.StreamBlocks[2],
-                FastSamples = parser.StreamSamples[0], MediumSamples = parser.StreamSamples[1], SlowSamples = parser.StreamSamples[2],
-                FastMissing = sequence.Missing(FrameKind.Fast), MediumMissing = sequence.Missing(FrameKind.Medium), SlowMissing = sequence.Missing(FrameKind.Slow),
+                Channels = parser.Channels,
                 ProtocolByteRate = parser.ExpectedBytesPerSecond(rate), InvalidPayloads = parser.InvalidPayloads,
                 Discarded = parser.NoiseBytes, Nonfinite = parser.NonfiniteSamples, Missing = sequence.MissingSamples, Discontinuities = sequence.Discontinuities,
-                Segment = sequence.Segment, Cached = history.Count, CacheSeconds = history.Retention, Evicted = history.Evicted + (mediumHistory == null ? 0 : mediumHistory.Evicted) + (slowHistory == null ? 0 : slowHistory.Evicted), LastValidAge = now - lastValid,
+                Segment = sequence.Segment, Cached = history.Count, CacheSeconds = history.Retention, Evicted = history.Evicted, LastValidAge = now - lastValid,
                 Buffered = parser.BufferedBytes, Recording = recorder != null, RecordingPath = recorder != null ? recorder.PathName : lastRecordPath,
                 SerialErrors = serialErrors, SerialOverruns = serialOverruns, SerialFrameErrors = serialFrameErrors, SerialParityErrors = serialParityErrors,
                 ProtocolFailure = parser.LastFailure, DiagnosticPath = diagnosticPath, DiagnosticError = diagnostics != null ? diagnostics.Error : diagnosticError,

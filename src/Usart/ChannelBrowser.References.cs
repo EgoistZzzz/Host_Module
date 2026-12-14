@@ -79,7 +79,7 @@ namespace PhaseCurrentHost
             signals.MouseUp += delegate { pending = null; };
             panel.Controls.Add(signals); panel.Controls.Add(title); hostGroups.Controls.Add(panel);
             hostGroups.Controls.SetChildIndex(panel, 0);
-            SizeHostGroups();
+            ApplyDisplayScale(DisplayLayout.DpiFor(this));
             return signals;
         }
         internal void UpdateReferences(CurrentSample? sample) { UpdateSignalValues(references, referenceValues, sample, HostLabelLeft); }

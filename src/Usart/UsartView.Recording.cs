@@ -21,7 +21,7 @@ namespace PhaseCurrentHost
         {
             base.OnPaint(e);
             if (stats == null) return;
-            float scale = DeviceDpi / 96f; int pad = (int)(16 * scale), rowHeight = (int)(29 * scale);
+            float scale = MotorHost.DisplayLayout.DpiFor(this) / 96f; int pad = (int)(16 * scale), rowHeight = (int)(29 * scale);
             var s = stats; var g = e.Graphics;
             TextRenderer.DrawText(g, "接收统计 · " + s.TimeAxis, heading, new Rectangle(pad, pad, Width - pad * 2, (int)(28 * scale)), Color.FromArgb(42, 61, 84), TextFormatFlags.EndEllipsis);
             var sourceBounds = new Rectangle(pad, pad + (int)(33 * scale), Width - pad * 2, (int)(57 * scale));
@@ -31,7 +31,7 @@ namespace PhaseCurrentHost
             string[] names = { "接收字节", "有效帧", "有效采样组", "已识别通道", "无效帧", "丢弃字节", "非有限数值",
                 "串口异常", "串口溢出", "帧错误", "奇偶校验错", "缓存采样组", s.RecordingPath != null && StagedUsartCapture.IsBinary(s.RecordingPath) ? "录波丢弃字节" : "录波丢弃组",
                 "TIMER 校正组", "TIMER 回退组", "逻辑采样数", "UART 停止位错", "UART 假起始" };
-            long[] values = { s.Bytes, s.Blocks, s.Samples, s.FastChannels, s.InvalidPayloads, s.Discarded, s.Nonfinite,
+            long[] values = { s.Bytes, s.Blocks, s.Samples, s.Channels, s.InvalidPayloads, s.Discarded, s.Nonfinite,
                 s.SerialErrors, s.SerialOverruns, s.SerialFrameErrors, s.SerialParityErrors, s.Cached, s.RecordDropped,
                 s.TimerCorrected, s.TimerFallback, s.LogicSamples, s.UartFramingErrors, s.UartFalseStarts };
             int count = s.LogicInput ? names.Length : 15, rows = (count + 1) / 2;

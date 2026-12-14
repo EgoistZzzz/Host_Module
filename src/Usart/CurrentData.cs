@@ -15,7 +15,6 @@ namespace PhaseCurrentHost
         public float U, V, W;
         public float Extra0, Extra1, Extra2;
         public float Extra3, Extra4, Extra5, Extra6;
-        public FrameKind Kind;
         public int ChannelCount, Version;
         public bool BreakBefore;
         internal float[] RawValues;
@@ -37,7 +36,6 @@ namespace PhaseCurrentHost
     public sealed class SequenceTracker
     {
         readonly double rate;
-        readonly int stride;
         bool seen;
         int lastChannels;
         uint expected;
@@ -48,21 +46,23 @@ namespace PhaseCurrentHost
         public long TimerFallback { get { return timerAxis.Fallback; } }
         public int Segment { get; private set; }
         public long MissingSamples, Discontinuities;
-        public SequenceTracker(double sampleRate) : this(sampleRate, 1, 0) { }
-        public SequenceTracker(double sampleRate, int sampleStride, double initialSeconds, TimerTimeSettings timer = null)
-        { if (double.IsNaN(sampleRate) || double.IsInfinity(sampleRate) || sampleRate < 1 || sampleRate > 1000000 || sampleStride < 1) throw new ArgumentException("Invalid nominal sample rate/stride"); rate = sampleRate; stride = sampleStride; nextTime = initialSeconds; timerAxis = new TimerTimeAxis(timer, rate); }
+        public SequenceTracker(double sampleRate, TimerTimeSettings timer = null)
+        {
+            if (!(sampleRate >= 1 && sampleRate <= 1000000)) throw new ArgumentException("Invalid nominal sample rate");
+            rate = sampleRate;
+            timerAxis = new TimerTimeAxis(timer, rate);
+        }
         public CurrentSample[] Decode(CurrentBlock block)
         {
-            if (block.SampleStride != stride) throw new ArgumentException("不同分频的帧必须使用独立序号跟踪器。");
             uint delta = unchecked(block.FirstIndex - expected);
             bool layoutChanged = seen && lastChannels != block.ChannelCount;
-            bool reset = seen && delta != 0 && (delta > rate * 10 || delta % stride != 0);
+            bool reset = seen && delta > rate * 10;
             bool broken = !seen || delta != 0 || layoutChanged || block.BreakBefore;
             if (!seen) { Segment = 1; seen = true; }
             else if (delta != 0)
             {
                 Discontinuities++;
-                if (delta <= rate * 10 && delta % stride == 0) { MissingSamples += delta / stride; segmentSamples += delta; nextTime += delta / rate; }
+                if (delta <= rate * 10) { MissingSamples += delta; segmentSamples += delta; nextTime += delta / rate; }
                 else { Segment++; segmentSamples = 0; }
             }
             if (layoutChanged) { if (!reset) Segment++; segmentSamples = 0; }
@@ -70,9 +70,9 @@ namespace PhaseCurrentHost
             if (reset || layoutChanged) timerAxis.Reset();
             var samples = new CurrentSample[block.SampleCount];
             for (int i = 0; i < block.SampleCount; i++) {
-                var sample = new CurrentSample { Segment = Segment, Index = unchecked(block.FirstIndex + (uint)(i * stride)),
-                    Seconds = nextTime + i * stride / rate, SegmentSeconds = (segmentSamples + i * stride) / rate,
-                    Kind = block.Kind, ChannelCount = block.ChannelCount, Version = block.Version,
+                var sample = new CurrentSample { Segment = Segment, Index = unchecked(block.FirstIndex + (uint)i),
+                    Seconds = nextTime + i / rate, SegmentSeconds = (segmentSamples + i) / rate,
+                    ChannelCount = block.ChannelCount, Version = block.Version,
                     RawValues = block.Values, RawOffset = i * block.ChannelCount,
                     U = block.Values[i * block.ChannelCount],
                     V = block.ChannelCount > 1 ? block.Values[i * block.ChannelCount + 1] : float.NaN,
@@ -80,33 +80,8 @@ namespace PhaseCurrentHost
                     BreakBefore = i == 0 && broken };
                 timerAxis.Apply(ref sample); samples[i] = sample;
             }
-            nextTime += block.SampleCount * stride / rate; segmentSamples += block.SampleCount * stride;
-            expected = unchecked(block.FirstIndex + (uint)(block.SampleCount * stride)); return samples;
-        }
-    }
-
-    // JustFloat 各组由接收端顺序编号；名义采样率决定其显示时间。
-    public sealed class StreamSequenceTracker
-    {
-        readonly double rate;
-        readonly SequenceTracker[] trackers = new SequenceTracker[3];
-        bool anchored;
-        uint origin;
-        readonly TimerTimeSettings timerSettings;
-        public StreamSequenceTracker(double controlRate, TimerTimeSettings timer = null)
-        { if (double.IsNaN(controlRate) || double.IsInfinity(controlRate) || controlRate < 1 || controlRate > 1000000) throw new ArgumentException("Invalid nominal control rate"); rate = controlRate; timerSettings = timer == null ? null : timer.Copy(); if (timerSettings != null && timerSettings.Enabled) timerSettings.Validate(rate); }
-        public long TimerCorrected { get { return trackers[0] == null ? 0 : trackers[0].TimerCorrected; } }
-        public long TimerFallback { get { return trackers[0] == null ? 0 : trackers[0].TimerFallback; } }
-        public long MissingSamples { get { long n = 0; foreach (var t in trackers) if (t != null) n += t.MissingSamples; return n; } }
-        public long Discontinuities { get { long n = 0; foreach (var t in trackers) if (t != null) n += t.Discontinuities; return n; } }
-        public int Segment { get { return trackers[0] == null ? 0 : trackers[0].Segment; } }
-        public long Missing(FrameKind kind) { return trackers[(int)kind] == null ? 0 : trackers[(int)kind].MissingSamples; }
-        public CurrentSample[] Decode(CurrentBlock block)
-        {
-            if (!anchored) { origin = block.FirstIndex; anchored = true; }
-            int k = (int)block.Kind;
-            if (trackers[k] == null) trackers[k] = new SequenceTracker(rate, block.SampleStride, unchecked((int)(block.FirstIndex - origin)) / rate, k == 0 ? timerSettings : null);
-            return trackers[k].Decode(block);
+            nextTime += block.SampleCount / rate; segmentSamples += block.SampleCount;
+            expected = unchecked(block.FirstIndex + (uint)block.SampleCount); return samples;
         }
     }
 
@@ -166,6 +141,8 @@ namespace PhaseCurrentHost
         public int Count { get { return count; } }
         public long Evicted { get; private set; }
         internal int Retention { get; private set; }
+        internal int LatestChannels { get { return count == 0 ? 0 : At(count - 1).Channels; } }
+        internal CurrentSample? LastSample { get { return count == 0 ? (CurrentSample?)null : At(count - 1); } }
         public double Latest { get { return count == 0 ? 0 : At(count - 1).Seconds; } }
 
         CurrentSample ReadSlot(int slot)
@@ -318,8 +295,8 @@ namespace PhaseCurrentHost
         {
             var culture = CultureInfo.InvariantCulture;
             writer.Write(sample.Segment.ToString(culture) + "," + sample.Index.ToString(culture) + "," + (sample.Seconds - sample.TimeCorrection).ToString("F8", culture) + "," +
-                (sample.SegmentSeconds - sample.TimeCorrection).ToString("F8", culture) + "," + FrameLayout.Magic(sample.Kind) + "," + (sample.Version == WireProtocol.NoWireVersion ? "" : sample.Version.ToString(culture)) + "," +
-                sample.Channels.ToString(culture) + "," + FrameLayout.Stride(sample.Kind).ToString(culture) + "," + (sample.Finite ? "1" : "0"));
+                (sample.SegmentSeconds - sample.TimeCorrection).ToString("F8", culture) + ",JustFloat," + (sample.Version == WireProtocol.NoWireVersion ? "" : sample.Version.ToString(culture)) + "," +
+                sample.Channels.ToString(culture) + ",1," + (sample.Finite ? "1" : "0"));
             for (int c = 0; c < channels; c++) { writer.Write(','); if (c < sample.Channels) writer.Write(sample.Value(c).ToString("R", culture)); }
             if (timer) writer.Write("," + sample.Seconds.ToString("F9", culture) + "," + sample.SegmentSeconds.ToString("F9", culture) + "," + sample.TimeCorrection.ToString("F9", culture) + "," + sample.TimerStatus);
             if (includeGap) writer.Write(sample.BreakBefore ? ",1" : ",0");
@@ -346,7 +323,7 @@ namespace PhaseCurrentHost
             }
             if (channels == 0) throw new InvalidDataException("文件中没有完整的 JustFloat 数据帧。");
             if (timer == null) timer = TimerTimeSettings.ReadRecording(input);
-            var parser = new StreamParser(); var sequence = new StreamSequenceTracker(sampleRate, timer);
+            var parser = new StreamParser(); var sequence = new SequenceTracker(sampleRate, timer);
             bool timed = timer != null && timer.Enabled;
             using (var src = File.OpenRead(input))
             using (var dst = new StreamWriter(new FileStream(output, FileMode.CreateNew, FileAccess.Write), new System.Text.UTF8Encoding(true)))

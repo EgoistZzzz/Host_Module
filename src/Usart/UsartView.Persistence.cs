@@ -25,7 +25,7 @@ namespace PhaseCurrentHost
             s.Set("usart.sample", sampleRate.Value); s.Set("usart.logicChannel", logicChannel.Value);
             s.Set("usart.cacheSeconds", cacheSeconds.Value);
             s.Set("usart.logicRate", logicRate.SelectedIndex); s.Set("usart.invert", logicInvert.Checked);
-            s.Set("usart.tab", tabs.SelectedIndex); s.Set("usart.frame", tableFrame.SelectedIndex); s.Set("usart.freeze", freezeTable.Checked);
+            s.Set("usart.tab", tabs.SelectedIndex); s.Set("usart.freeze", freezeTable.Checked);
             s.Set("timer.protocol", "JustFloat"); s.Set("timer.enabled", timeSettings.Enabled); s.Set("timer.channel", timeSettings.Channel); s.Set("timer.clock", timeSettings.ClockHz);
             s.Set("timer.max", timeSettings.MaxCount); s.Set("timer.down", timeSettings.CountDown);
             SaveBaud(s, "baud.live.", liveBaudSettings); SaveBaud(s, "baud.file.", fileBaudSettings);
@@ -48,7 +48,6 @@ namespace PhaseCurrentHost
             try { timing.Validate((double)sampleRate.Value); timeSettings = timing; } catch (ArgumentException) { }
             liveBaudSettings = ReadBaud(s, "baud.live.", liveBaudSettings, speed);
             fileBaudSettings = ReadBaud(s, "baud.file.", fileBaudSettings, speed);
-            tableFrame.SelectedIndex = s.Int("usart.frame", tableFrame.SelectedIndex, 0, tableFrame.Items.Count - 1);
             freezeTable.Checked = s.Bool("usart.freeze", freezeTable.Checked);
             tabs.SelectedIndex = s.Int("usart.tab", tabs.SelectedIndex, 0, tabs.TabCount - 1);
             UpdateTimeSettingsNote(); UpdateBaudSettingsNote(); Curves.LoadLayout(s); TickUi();

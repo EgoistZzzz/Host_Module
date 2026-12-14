@@ -9,8 +9,8 @@ namespace MotorHost
     {
         internal static void Arrange(Control field, TextBox editor, Button up, Button down)
         {
-            int padding = (int)Math.Round(8 * field.DeviceDpi / 96f);
-            int arrows = (int)Math.Round(22 * field.DeviceDpi / 96f);
+            int padding = (int)Math.Round(8 * DisplayLayout.DpiFor(field) / 96f);
+            int arrows = (int)Math.Round(22 * DisplayLayout.DpiFor(field) / 96f);
             int x = Math.Max(1, field.Width - arrows - 1), height = Math.Max(2, field.Height - 2), upper = height / 2;
             up.SetBounds(x, 1, arrows, upper); down.SetBounds(x, 1 + upper, arrows, height - upper);
             int textHeight = Math.Max(editor.Font.Height, TextRenderer.MeasureText("Ag", editor.Font, Size.Empty, TextFormatFlags.NoPadding).Height) + 2;
@@ -29,8 +29,8 @@ namespace MotorHost
             graphics.SmoothingMode = SmoothingMode.None;
             graphics.Clear(button.Enabled && hovered ? UiTheme.AccentSubtle : button.BackColor);
             int x = button.Width / 2, y = button.Height / 2;
-            int w = Math.Max(3, (int)Math.Round(4 * button.DeviceDpi / 96f));
-            int h = Math.Max(1, (int)Math.Round(2 * button.DeviceDpi / 96f));
+            int w = Math.Max(3, (int)Math.Round(4 * DisplayLayout.DpiFor(button) / 96f));
+            int h = Math.Max(1, (int)Math.Round(2 * DisplayLayout.DpiFor(button) / 96f));
             using (var brush = new SolidBrush(button.Enabled ? UiTheme.InkSecondary : UiTheme.Muted))
                 graphics.FillPolygon(brush, up ? new[] { new Point(x, y - h), new Point(x - w, y + h), new Point(x + w, y + h) }
                     : new[] { new Point(x - w, y - h), new Point(x + w, y - h), new Point(x, y + h) });

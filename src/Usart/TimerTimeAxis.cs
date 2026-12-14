@@ -70,7 +70,7 @@ namespace PhaseCurrentHost
         public void Apply(ref CurrentSample sample)
         {
             if (!settings.Enabled) return;
-            sample.TimerStatus = sample.Kind != FrameKind.Fast || sample.Version != WireProtocol.NoWireVersion ? TimerTimeStatus.UnsupportedFormat :
+            sample.TimerStatus = sample.Version != WireProtocol.NoWireVersion ? TimerTimeStatus.UnsupportedFormat :
                 settings.Channel >= sample.Channels ? TimerTimeStatus.MissingChannel : TimerTimeStatus.Corrected;
             if (sample.TimerStatus == TimerTimeStatus.Corrected) {
                 float count = sample.Value(settings.Channel);

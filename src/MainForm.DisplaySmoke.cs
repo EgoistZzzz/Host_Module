@@ -80,6 +80,126 @@ namespace MotorHost
             report.AppendLine("PASS CAN motion labels, toolbar buttons, baud and curve status at 150% after startup size mismatch");
         }
 
+        async Task CheckUsartCurveActions(string output, StringBuilder report)
+        {
+            monitorTabs.SelectedIndex = 2;
+            usart.ShowCurveTab();
+            await Task.Delay(80);
+
+            var pause = ScopeControl<Button>(usart.Curves, "UsartPause");
+            var record = ScopeControl<Button>(usart.Curves, "UsartRecord");
+            var toolbar = (FlowLayoutPanel)pause.Parent;
+            // A cold start can leave the buttons at 96-DPI size with larger fonts.
+            foreach (Control control in toolbar.Controls)
+                if (control is Button) control.Size = new Size(80, 30);
+
+            RefreshDisplayLayout();
+            await Task.Delay(80);
+            CheckUsartActionBounds(toolbar);
+            usart.Curves.SetPaused(true);
+            string idleRecordingText = record.Text;
+            try
+            {
+                record.Text = "结束录波";
+                ModuleCheck(pause.Text == "继续显示", "暂停后的按钮标题未更新");
+                CheckUsartActionBounds(toolbar);
+            }
+            finally
+            {
+                record.Text = idleRecordingText;
+                usart.Curves.SetPaused(false);
+            }
+            if (DeviceDpi == 144) SaveScreenshot(Path.Combine(output, "usart-actions-150pct.png"));
+            report.AppendLine("PASS USART curve action captions and wrapping at " + DeviceDpi + " DPI");
+            monitorTabs.SelectedIndex = 1;
+        }
+
+        void CheckUsartActionBounds(FlowLayoutPanel toolbar)
+        {
+            foreach (Control control in toolbar.Controls)
+            {
+                ModuleCheck(toolbar.ClientRectangle.Contains(control.Bounds),
+                    "USART 曲线工具栏裁切了 " + control.Text + " " + control.Bounds + "/" + toolbar.ClientSize);
+                var button = control as Button;
+                if (button == null) continue;
+                Size caption = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty,
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                ModuleCheck(button.Width >= DisplayLayout.Pixels(80, LayoutDpi) &&
+                    button.Width > caption.Width && button.Height > caption.Height,
+                    "USART 曲线按钮文字被裁切 " + button.Text + " " + button.Size + "/" + caption);
+            }
+        }
+
+        async Task CheckScaleOptions(string output, StringBuilder report, Rectangle work)
+        {
+            ModuleCheck(ScalePercent == 0 && LayoutDpi == DeviceDpi, "默认应跟随 Windows");
+            monitorTabs.SelectedIndex = 2;
+            usart.ShowCurveTab();
+            tabs.SelectedIndex = 0;
+            Size = new Size(Math.Min(1920, work.Width), Math.Min(1040, work.Height));
+            var pause = ScopeControl<Button>(usart.Curves, "UsartPause");
+            var toolbar = (FlowLayoutPanel)pause.Parent;
+            var saved = new SessionSettings();
+            float normal = pause.Font.Size;
+            for (int i = 1; i < ScaleOptions.Length; i++)
+            {
+                using (var menu = ChoiceMenu(displayScale, displayScale.Parent.Width))
+                    menu.Items[i].PerformClick();
+                await Task.Delay(100);
+                int expected = ScaleOptions[i] * 96 / 100;
+                ModuleCheck(LayoutDpi == expected && Math.Abs(pause.Font.Size / normal - expected / 96f) < .05,
+                    "手动缩放字体与布局不一致 " + ScalePercent + " " + pause.Font.Size + "/" + normal);
+                CheckUsartActionBounds(toolbar);
+                var speedLabel = ((TableLayoutPanel)feedbackSpeed.Parent).GetControlFromPosition(0, 1);
+                ModuleCheck(speedLabel.Width >= TextRenderer.MeasureText(speedLabel.Text, speedLabel.Font, Size.Empty,
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width, "反馈转速单位被裁切");
+                ModuleCheck(displayScale.Parent.Parent.ClientRectangle.Contains(displayScale.Parent.Bounds) &&
+                    globalStop.Parent.ClientRectangle.Contains(globalStop.Bounds), "缩放选项或停止按钮超出范围");
+                if (ScalePercent == 150)
+                {
+                    var view = usart.Curves;
+                    var window = view.BindChannel(PhaseCurrentHost.ScopeChannel.Reference(0), null, new Point(16, 16));
+                    var initial = window.Bounds;
+                    CaptureSession(saved);
+                    using (var reopened = new MainForm(true))
+                    {
+                        reopened.ShowInTaskbar = false;
+                        reopened.Opacity = 0;
+                        reopened.RestoreSession(saved);
+                        reopened.Show();
+                        await Task.Delay(150);
+                        var actual = reopened.usart.Curves.Windows[0].Bounds;
+                        ModuleCheck(reopened.ScalePercent == 150 && Math.Abs(initial.Width - actual.Width) <= 2 &&
+                            Math.Abs(initial.Height - actual.Height) <= 2 && Math.Abs(initial.Left - actual.Left) <= 2 &&
+                            Math.Abs(initial.Top - actual.Top) <= 2, "重开后图窗重复缩放 " + initial + " -> " + actual);
+                        reopened.Close();
+                        await WaitFor(delegate { return reopened.IsDisposed; }, "缩放验证窗口未关闭");
+                    }
+                    SaveScreenshot(Path.Combine(output, "manual-150.png"));
+                }
+            }
+            RestoreScale(saved);
+            ModuleCheck(ScalePercent == 150, "未恢复手动缩放");
+            SimulateDpiTransition(120, Bounds);
+            await Task.Delay(150);
+            ModuleCheck(DeviceDpi == 120 && LayoutDpi == 144 && Math.Abs(pause.Font.Size / normal - 1.5) < .08,
+                "跨屏后手动缩放被系统覆盖 " + pause.Font.Size);
+            CheckUsartActionBounds(toolbar);
+            displayScale.SelectedIndex = 1;
+            await Task.Delay(100);
+            ModuleCheck(LayoutDpi == 96 && Math.Abs(pause.Font.Size - normal) < .1, "系统 125% 时无法固定为 100%");
+            CheckUsartActionBounds(toolbar);
+            RestoreScale(new SessionSettings());
+            await Task.Delay(100);
+            ModuleCheck(LayoutDpi == 120 && scaleCaption.Text.Contains("125%"), "旧设置未恢复跟随 Windows");
+            SimulateDpiTransition(96, Bounds);
+            await Task.Delay(150);
+            ModuleCheck(LayoutDpi == 96 && Math.Abs(pause.Font.Size - normal) < .1, "切回自动后字体未还原");
+            CheckUsartActionBounds(toolbar);
+            SaveScreenshot(Path.Combine(output, "auto-restored.png"));
+            report.AppendLine("PASS manual 100/125/150/175/200%, saved choice and reopened plot bounds, fixed zoom across monitors and Windows auto restore");
+        }
+
         internal async Task RunDisplayUiSmoke(string output)
         {
             var report = new StringBuilder();
@@ -134,6 +254,7 @@ namespace MotorHost
                     tabs.SelectedIndex = 1;
                     monitorTabs.SelectedIndex = 1;
                 }
+                await CheckUsartCurveActions(output, report);
                 var smallerArea = new Rectangle(work.Location, new Size(Math.Min(work.Width, 1280), Math.Min(work.Height, 720)));
                 FitToWorkingArea(smallerArea);
                 await Task.Delay(100);
@@ -157,6 +278,7 @@ namespace MotorHost
                 SelectForSmoke(source, 0);
                 report.AppendLine("PASS synthetic WM_DPICHANGED at " + dpi + " DPI in desktop " + smallerArea + " with window " + Bounds);
             }
+            await CheckScaleOptions(output, report, work);
             File.WriteAllText(Path.Combine(output, "display-ui-smoke.txt"), report.ToString());
         }
     }

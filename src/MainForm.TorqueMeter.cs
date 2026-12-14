@@ -67,7 +67,7 @@ namespace MotorHost
             for (int row = 1; row <= 5; row++)
             {
                 bool visible = row <= 2 ? serial : !serial;
-                meterGrid.RowStyles[row].Height = visible ? DisplayLayout.Pixels(30, DeviceDpi) : 0;
+                meterGrid.RowStyles[row].Height = visible ? DisplayLayout.Pixels(30, LayoutDpi) : 0;
                 for (int column = 0; column < 2; column++) meterGrid.GetControlFromPosition(column, row).Visible = visible;
             }
             leftLayoutKey = null;
@@ -98,7 +98,7 @@ namespace MotorHost
             }
             try
             {
-                Action<Action<TorqueReading>, Action<string>, CancellationToken> read;
+                Action<Action<TorqueReading>, Action<MeterState>, CancellationToken> read;
                 if (meterTransport.SelectedIndex == 0)
                 {
                     RefreshMeterPorts();
@@ -135,7 +135,7 @@ namespace MotorHost
                     try
                     {
                         read(value => meterUpdates.Enqueue(() => meterHistory.Add(value)),
-                            text => meterUpdates.Enqueue(() => SetMeterStatus(text)), cancellation);
+                            phase => meterUpdates.Enqueue(() => UpdateMeterState(phase)), cancellation);
                     }
                     catch (Exception ex)
                     {
@@ -146,10 +146,25 @@ namespace MotorHost
             catch (Exception ex) { SetMeterStatus(ex.Message); }
         }
 
+        void UpdateMeterState(MeterState phase)
+        {
+            switch (phase)
+            {
+                case MeterState.Listening:
+                    meterHistory.Break();
+                    SetMeterStatus("等待仪表接入 TCP " + meterTcpPort.Text + "…");
+                    break;
+                case MeterState.Waiting: SetMeterStatus("已连接，等待仪表回包…"); break;
+                case MeterState.Receiving: SetMeterStatus("正在接收"); break;
+                case MeterState.TimedOut:
+                    meterHistory.Break();
+                    SetMeterStatus("仪表回包超时，继续等待…");
+                    break;
+            }
+        }
+
         void SetMeterStatus(string text)
         {
-            if (text.StartsWith("等待仪表接入", StringComparison.Ordinal) ||
-                text.StartsWith("仪表回包超时", StringComparison.Ordinal)) meterHistory.Break();
             meterStatus.Text = text;
             help.SetToolTip(meterStatus, text);
         }

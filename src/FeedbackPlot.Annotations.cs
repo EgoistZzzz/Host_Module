@@ -38,8 +38,8 @@ namespace MotorHost
         public bool SelectPointAt(Point point)
         {
             if (HitTest(point) != PlotZoomRegion.PlotArea) return false;
-            RectangleF plot = PlotBounds(ClientRectangle, DeviceDpi / 96f);
-            double bestDistance = Math.Pow(8 * DeviceDpi / 96.0, 2); FeedbackSample? best = null;
+            RectangleF plot = PlotBounds(ClientRectangle, MotorHost.DisplayLayout.DpiFor(this) / 96f);
+            double bestDistance = Math.Pow(8 * MotorHost.DisplayLayout.DpiFor(this) / 96.0, 2); FeedbackSample? best = null;
             foreach (FeedbackSample sample in Samples)
             {
                 if (!SampleVisible(sample)) continue;
@@ -71,12 +71,12 @@ namespace MotorHost
         {
             if (index < 0 || index >= annotations.Count || !SampleVisible(annotations[index].Sample)) return RectangleF.Empty;
             using (Graphics graphics = CreateGraphics())
-            { string label; float scale = DeviceDpi / 96f; return LabelBounds(graphics, ClientRectangle, PlotBounds(ClientRectangle, scale), scale, annotations[index], out label); }
+            { string label; float scale = MotorHost.DisplayLayout.DpiFor(this) / 96f; return LabelBounds(graphics, ClientRectangle, PlotBounds(ClientRectangle, scale), scale, annotations[index], out label); }
         }
         PlotAnnotation AnnotationAt(Point point)
         {
             if (annotations.Count == 0) return null;
-            float scale = DeviceDpi / 96f; RectangleF plot = PlotBounds(ClientRectangle, scale);
+            float scale = MotorHost.DisplayLayout.DpiFor(this) / 96f; RectangleF plot = PlotBounds(ClientRectangle, scale);
             foreach (PlotAnnotation item in annotations)
             {
                 if (!SampleVisible(item.Sample)) continue;
@@ -102,7 +102,7 @@ namespace MotorHost
             if (draggedAnnotation == null) return false;
             if (!annotationMoved && !BeyondDragThreshold(point, annotationDragOrigin)) return true;
             annotationMoved = true;
-            draggedAnnotation.Quadrant = PlotAnnotation.Direction(SampleLocation(draggedAnnotation.Sample, PlotBounds(ClientRectangle, DeviceDpi / 96f)), point);
+            draggedAnnotation.Quadrant = PlotAnnotation.Direction(SampleLocation(draggedAnnotation.Sample, PlotBounds(ClientRectangle, MotorHost.DisplayLayout.DpiFor(this) / 96f)), point);
             Invalidate(); return true;
         }
         void DrawSelections(Graphics graphics, Rectangle bounds, RectangleF plot, float scale, Color accent)

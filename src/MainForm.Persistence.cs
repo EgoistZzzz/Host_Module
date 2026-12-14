@@ -30,6 +30,7 @@ namespace MotorHost
         internal void CaptureSession(SessionSettings s)
         {
             s.Set("form.dpi", DeviceDpi);
+            s.Set("form.scalePercent", ScalePercent);
             s.Set("form.width", WindowState == FormWindowState.Normal ? Width : RestoreBounds.Width);
             s.Set("form.height", WindowState == FormWindowState.Normal ? Height : RestoreBounds.Height);
             s.Set("form.left", WindowState == FormWindowState.Normal ? Left : RestoreBounds.Left);
@@ -63,6 +64,7 @@ namespace MotorHost
         }
         internal void RestoreSession(SessionSettings s)
         {
+            RestoreScale(s);
             RestoreWindowMonitor(s);
             if (watchingDisplays) RestoreWindowPlacement(s);
             else pendingWindowLayout = s;

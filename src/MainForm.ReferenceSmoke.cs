@@ -45,7 +45,7 @@ namespace MotorHost
             var series = window.Chart.Series[1];
             ModuleCheck(series.Samples.Length > 0 && series.Signal.IsReference &&
                 series.Samples[series.Samples.Length - 1].Value(1) == 3.5f &&
-                !series.Signal.Equals(new ScopeChannel(FrameKind.Fast, 1)), "参考与CH数据串线");
+                !series.Signal.Equals(new ScopeChannel(1)), "参考与CH数据串线");
             SaveScreenshot(Path.Combine(output, "reference-overlay-inputs.png"));
             window.Chart.Stacked = true;
             DropSignalForSmoke(ScopeChannel.Reference(4), window.Chart, new Point(110, 70));

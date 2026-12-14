@@ -16,6 +16,8 @@ namespace PhaseCurrentHost
         internal readonly ChannelBrowser Browser = new ChannelBrowser();
         List<PlotWindow> windows { get { return CurrentPage.Windows; } }
         readonly CheckBox sync = new CheckBox { Text = "联动各图 X", AutoSize = true };
+        readonly FlowLayoutPanel actionBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = Padding.Empty };
         readonly Button pause = new MotorHost.UiButton(), clearLayout = new MotorHost.UiButton();
         readonly Button stageCache = new MotorHost.UiButton { Name = "UsartStageCache", Text = "暂存缓存", Visible = false };
         readonly Label summary = new Label();
@@ -26,10 +28,10 @@ namespace PhaseCurrentHost
         long segmentFirstCount, pausedSegmentCount;
         readonly Stopwatch clock = Stopwatch.StartNew();
         readonly string dragFormat = "MotorHost.UsartChannel." + Guid.NewGuid().ToString("N");
-        readonly double[] lastTime = new double[3];
-        readonly int[] lastCounts = { -1, -1, -1 };
+        double lastTime;
+        int lastChannels = -1;
         ScopeChannel? dragged;
-        CurrentHistory[] frozen;
+        CurrentHistory frozen;
         readonly MotorHost.HostSignalHistory[] hostHistory = new MotorHost.HostSignalHistory[4];
         readonly CurrentSample[][] frozenHost = new CurrentSample[4][];
         readonly long[] hostRevisions = new long[4];
@@ -87,8 +89,8 @@ namespace PhaseCurrentHost
             {
                 created.DefaultSeconds = 10;
                 created.RestoreDefault();
-                int height = Math.Max(MotorHost.DisplayLayout.Pixels(210, DeviceDpi),
-                    Canvas.Parent.ClientSize.Height - MotorHost.DisplayLayout.Pixels(16, DeviceDpi));
+                int height = Math.Max(MotorHost.DisplayLayout.Pixels(210, MotorHost.DisplayLayout.DpiFor(this)),
+                    Canvas.Parent.ClientSize.Height - MotorHost.DisplayLayout.Pixels(16, MotorHost.DisplayLayout.DpiFor(this)));
                 Canvas.Place(created, new Rectangle(created.Left, created.Top, created.Width, height));
                 ((Panel)Canvas.Parent).ScrollControlIntoView(created);
             }
@@ -118,8 +120,7 @@ namespace PhaseCurrentHost
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 23));
             Controls.Add(root);
 
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true,
-                Padding = new Padding(1, 2, 0, 3), Margin = Padding.Empty };
+            var bar = actionBar;
             pause.Name = "UsartPause"; pause.Text = "暂停显示"; pause.Click += delegate { if (Paused) ResumeDisplay(); else SetPaused(true); }; AddButton(bar, pause);
             AddButton(bar, "追上最新", delegate { FollowLatest(); });
             AddButton(bar, "清除标签", delegate { foreach (var item in windows) item.Chart.ClearSelections(); });
@@ -164,9 +165,46 @@ namespace PhaseCurrentHost
                 try { origin.DoDragDrop(data, DragDropEffects.Copy); }
                 finally { EndDrag(); }
             };
-            VisibleChanged += delegate { dirty = true; QueueRestoreScroll(); };
+            VisibleChanged += delegate {
+                if (Visible) RefreshActionBar();
+                dirty = true; QueueRestoreScroll();
+            };
+            FontChanged += delegate { if (Visible) RefreshActionBar(); };
+            RefreshActionBar();
             HandleCreated += delegate { QueueRestoreScroll(); };
             RefreshData();
+        }
+
+        void RefreshActionBar()
+        {
+            ApplyDisplayScale(MotorHost.DisplayLayout.DpiFor(this));
+        }
+
+        internal void ApplyDisplayScale(int dpi)
+        {
+            int height = MotorHost.DisplayLayout.Pixels(30, dpi);
+            int outer = MotorHost.DisplayLayout.Pixels(2, dpi);
+            var body = (TableLayoutPanel)Browser.Parent;
+            body.ColumnStyles[0].Width = MotorHost.DisplayLayout.Pixels(148, dpi);
+            ((TableLayoutPanel)summary.Parent).RowStyles[3].Height = MotorHost.DisplayLayout.Pixels(23, dpi);
+            Browser.ApplyDisplayScale(dpi);
+            foreach (var page in pages) page.Canvas.UpdateExtent();
+            actionBar.SuspendLayout();
+            try
+            {
+                actionBar.Padding = new Padding(MotorHost.DisplayLayout.Pixels(1, dpi), outer,
+                    0, MotorHost.DisplayLayout.Pixels(3, dpi));
+                foreach (Control control in actionBar.Controls)
+                {
+                    var button = control as Button;
+                    if (button == null) continue;
+                    MotorHost.UiButton.ResizeToolbar(button, dpi);
+                }
+                int center = Math.Max(0, (height - sync.GetPreferredSize(Size.Empty).Height) / 2);
+                sync.Margin = new Padding(MotorHost.DisplayLayout.Pixels(6, dpi), outer + center,
+                    MotorHost.DisplayLayout.Pixels(4, dpi), outer);
+            }
+            finally { actionBar.ResumeLayout(); }
         }
 
         static Label TimingLabel(string name)
@@ -189,15 +227,15 @@ namespace PhaseCurrentHost
 
         internal void UpdateTiming(ReceiverStats stats, double configuredRate, int configuredCacheSeconds)
         {
-            SetTiming(receivedTotal, "数据总时长 " + FormatElapsed(stats.FastSamples / stats.Rate));
+            SetTiming(receivedTotal, "数据总时长 " + FormatElapsed(stats.Samples / stats.Rate));
             SetTiming(recordingTime, (stats.Recording ? "录波中 " : "录波时长 ") +
                 (stats.RecordingPath == null ? "—" : FormatElapsed(stats.RecordingSeconds)));
-            double segment = Math.Max(0, (Paused ? pausedSegmentCount : stats.FastSamples) - segmentFirstCount) / stats.Rate;
+            double segment = Math.Max(0, (Paused ? pausedSegmentCount : stats.Samples) - segmentFirstCount) / stats.Rate;
             SetTiming(receivedSegment, "本段接收 " + FormatElapsed(segment));
-            double limit = CurrentHistory.NominalRetention(stats.Running ? stats.Rate : configuredRate, stats.FastChannels,
+            double limit = CurrentHistory.NominalRetention(stats.Running ? stats.Rate : configuredRate, stats.Channels,
                 stats.Running ? stats.CacheSeconds : configuredCacheSeconds);
             string seconds = limit.ToString("0.##", CultureInfo.InvariantCulture) + " 秒";
-            SetTiming(cacheLimit, stats.FastChannels == 0 ? "缓存上限 ≤" + seconds + "（待识别通道）" : "缓存上限 " + seconds);
+            SetTiming(cacheLimit, stats.Channels == 0 ? "缓存上限 ≤" + seconds + "（待识别通道）" : "缓存上限 " + seconds);
         }
 
         public static void AddButton(Control bar, string text, EventHandler action)
@@ -211,17 +249,12 @@ namespace PhaseCurrentHost
             bar.Controls.Add(button);
         }
 
-        int ChannelCount(FrameKind kind)
-        {
-            if (!Paused) return receiver.FrameChannels(kind);
-            var cache = frozen[(int)kind];
-            return cache.Count == 0 ? 0 : cache.At(cache.Count - 1).Channels;
-        }
         bool Recognized(ScopeChannel key)
         {
             if (key.IsHostSignal) return hostHistory[(int)key.Source] != null &&
                 key.Index >= 0 && key.Index < ScopeChannel.HostNames(key.Source).Length;
-            return key.Kind == FrameKind.Fast && key.Index >= 0 && key.Index < ChannelCount(key.Kind);
+            int channels = Paused ? frozen.LatestChannels : receiver.Channels;
+            return key.Index >= 0 && key.Index < channels;
         }
         internal IDataObject BeginChannelDrag(ScopeChannel key)
         {
@@ -317,8 +350,8 @@ namespace PhaseCurrentHost
                         return Paused ? Array.IndexOf(frozenHost[source], sample) >= 0 :
                             hostHistory[source] != null && hostHistory[source].Contains(sample);
                     }
-                    return Paused ? frozen[(int)series.Signal.Kind].Contains(sample, displayOrigin) :
-                        receiver.ContainsSample(series.Signal.Kind, sample, displayOrigin);
+                    return Paused ? frozen.Contains(sample, displayOrigin) :
+                        receiver.ContainsSample(sample, displayOrigin);
                 };
                 target.Chart.SizeChanged += delegate { dirty = true; frameRevision++; };
                 RegisterDropSurface(target);
@@ -369,9 +402,7 @@ namespace PhaseCurrentHost
 
         void FreezeCurrentData()
         {
-            var snapshot = receiver.FrameSnapshots();
-            frozen = new CurrentHistory[3];
-            for (int i = 0; i < 3; i++) frozen[i] = new CurrentHistory(snapshot[i]);
+            frozen = new CurrentHistory(receiver.CacheSnapshot());
             frozenHostAllowed = !receiver.DisplayTime.Replay;
             double offset = HostSignalOffset + displayOrigin;
             for (int i = 1; i < hostHistory.Length; i++)
@@ -384,11 +415,11 @@ namespace PhaseCurrentHost
             if (value)
             {
                 ReceiverStats stats = receiver.Stats();
-                pausedSegmentCount = stats.FastSamples;
+                pausedSegmentCount = stats.Samples;
                 SetTiming(receivedSegment, "本段接收 " + FormatElapsed(Math.Max(0, pausedSegmentCount - segmentFirstCount) / stats.Rate));
                 FreezeCurrentData();
             }
-            else frozen = null;
+            else { frozen = null; Array.Clear(frozenHost, 0, frozenHost.Length); }
             pause.Text = value ? "继续显示" : "暂停显示"; nextCatalog = 0;
             RefreshNow();
         }
@@ -481,23 +512,21 @@ namespace PhaseCurrentHost
         { frameRevision++; RefreshDataCore(allPlots, false); }
         void RefreshDataCore(bool allPlots, bool background)
         {
-            int[] catalogCounts = null; double[] catalogTimes = null; CurrentSample[][] catalogRows = null;
-            if (background && !Paused && !receiver.TryPlotCatalog(out catalogCounts, out catalogTimes, out catalogRows)) return;
-            bool changed = dirty || allPlots;
+            int channels;
+            CurrentSample? last;
+            if (Paused)
+            {
+                last = frozen.LastSample;
+                channels = frozen.LatestChannels;
+            }
+            else if (!receiver.TryPlotCatalog(out channels, out last, !background)) return;
             double now = clock.Elapsed.TotalSeconds;
             bool updateList = now >= nextCatalog || dirty || allPlots;
-            for (int k = 0; k < 3; k++) {
-                FrameKind kind = (FrameKind)k;
-                int channels = catalogCounts == null ? ChannelCount(kind) : catalogCounts[k];
-                double latest = catalogTimes != null ? catalogTimes[k] : Paused ? frozen[k].Latest : receiver.FrameLatest(kind);
-                if (lastCounts[k] != channels || updateList) {
-                    CurrentSample[] row = catalogRows != null ? catalogRows[k] : Paused ? frozen[k].Recent(1) : receiver.RecentFrame(kind, 1);
-                    Browser.UpdateGroup(kind, channels, row.Length != 0 ? (CurrentSample?)row[0] : null);
-                }
-                latest = Math.Max(0, latest - displayOrigin);
-                changed |= lastTime[k] != latest || lastCounts[k] != channels;
-                lastTime[k] = latest; lastCounts[k] = channels;
-            }
+            if (lastChannels != channels || updateList) Browser.UpdateGroup(channels, last);
+            double latest = last.HasValue ? Math.Max(0, last.Value.Seconds - displayOrigin) : 0;
+            bool changed = dirty || allPlots || lastTime != latest || lastChannels != channels;
+            lastTime = latest;
+            lastChannels = channels;
             if (updateList) nextCatalog = now + .25;
             bool hostAllowed = Paused ? frozenHostAllowed : !receiver.DisplayTime.Replay;
             double hostOffset = HostSignalOffset + displayOrigin;
@@ -552,17 +581,17 @@ namespace PhaseCurrentHost
                         else chart.SetSamples(series, referenceValues);
                         continue;
                     }
-                    w.SetAvailability(series, key.Index < lastCounts[(int)key.Kind]);
+                    w.SetAvailability(series, key.Index < lastChannels);
                     double start = displayRestarted ? Math.Max(0, chart.StartSeconds) + displayOrigin : chart.StartSeconds;
                     double end = chart.EndSeconds + displayOrigin;
                     if (background) {
                         frames.Add(new SeriesFrame { Chart = chart, Series = series, Start = start, End = end,
-                            Pixels = pixels, Frozen = Paused ? frozen[(int)key.Kind] : null,
+                            Pixels = pixels, Frozen = frozen,
                             DisplayOrigin = displayOrigin, DisplayRestarted = displayRestarted });
                         continue;
                     }
-                    var values = Paused ? frozen[(int)key.Kind].PlotSnapshot(start, end, pixels, key.Index)
-                        : receiver.PlotSnapshot(start, end, pixels, key.Index, key.Kind);
+                    var values = Paused ? frozen.PlotSnapshot(start, end, pixels, key.Index)
+                        : receiver.PlotSnapshot(start, end, pixels, key.Index);
                     chart.SetSamples(series, ProjectDisplaySamples(values, displayOrigin, displayRestarted));
                 }
                 if (!background) { chart.UpdateYRanges(); chart.Invalidate(); }
@@ -576,7 +605,7 @@ namespace PhaseCurrentHost
         }
 
         double SeriesLatest(ScopeChannel key, double[] hostLatest)
-        { return key.IsHostSignal ? hostLatest[(int)key.Source] : lastTime[(int)key.Kind]; }
+        { return key.IsHostSignal ? hostLatest[(int)key.Source] : lastTime; }
 
         async void PrepareSeries(List<SeriesFrame> frames, int revision)
         {
@@ -587,7 +616,7 @@ namespace PhaseCurrentHost
                         if (frame.Values != null) continue;
                         var key = frame.Series.Signal;
                         frame.Values = frame.Frozen != null ? frame.Frozen.PlotSnapshot(frame.Start, frame.End, frame.Pixels, key.Index)
-                            : receiver.PlotSnapshot(frame.Start, frame.End, frame.Pixels, key.Index, key.Kind);
+                            : receiver.PlotSnapshot(frame.Start, frame.End, frame.Pixels, key.Index);
                         frame.Values = ProjectDisplaySamples(frame.Values, frame.DisplayOrigin, frame.DisplayRestarted);
                     }
                 });

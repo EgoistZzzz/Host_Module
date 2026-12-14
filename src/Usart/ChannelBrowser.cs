@@ -19,8 +19,8 @@ namespace PhaseCurrentHost
         const TextFormatFlags SignalTextFlags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
             TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
         string[] channelValues = new string[0];
-        readonly Font valuesFont = new Font("Consolas", 9f);
-        readonly Font groupFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+        Font valuesFont = new Font("Consolas", 9f);
+        Font groupFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
         ScopeChannel? pending;
         bool dragSent;
         Rectangle dragThreshold;
@@ -57,13 +57,37 @@ namespace PhaseCurrentHost
             tree.MouseUp += delegate { pending = null; };
             Controls.Add(tree); Controls.Add(hostGroups); Controls.Add(heading);
             SizeChanged += delegate { SizeHostGroups(); };
+            FontChanged += delegate {
+                var oldValues = valuesFont;
+                var oldGroup = groupFont;
+                valuesFont = new Font("Consolas", Font.Size * 9 / 9.5f);
+                groupFont = new Font(Font, FontStyle.Bold);
+                heading.Controls[0].Font = countLabel.Font = groupFont;
+                foreach (Control group in hostGroups.Controls) group.Controls[1].Font = groupFont;
+                oldValues.Dispose();
+                oldGroup.Dispose();
+            };
         }
 
-        internal int Count(FrameKind kind) { return kind == FrameKind.Fast ? tree.Nodes.Count : 0; }
-
-        internal void UpdateGroup(FrameKind kind, int count, CurrentSample? sample)
+        internal void ApplyDisplayScale(int dpi)
         {
-            if (kind != FrameKind.Fast) return;
+            int row = MotorHost.DisplayLayout.Pixels(26, dpi);
+            tree.ItemHeight = row;
+            countLabel.Parent.Height = MotorHost.DisplayLayout.Pixels(40, dpi);
+            foreach (Control group in hostGroups.Controls)
+            {
+                var list = (SignalTree)group.Controls[0];
+                list.ItemHeight = row;
+                group.Controls[1].Height = MotorHost.DisplayLayout.Pixels(28, dpi);
+                group.Height = list.Nodes.Count * row + group.Controls[1].Height + group.Padding.Vertical;
+            }
+            SizeHostGroups();
+        }
+
+        internal int Count { get { return tree.Nodes.Count; } }
+
+        internal void UpdateGroup(int count, CurrentSample? sample)
+        {
             if (tree.Nodes.Count == count)
             {
                 UpdateSignalValues(tree, channelValues, sample, ChannelLabelLeft, true);
@@ -79,7 +103,7 @@ namespace PhaseCurrentHost
                 while (tree.Nodes.Count < count)
                 {
                     int index = tree.Nodes.Count;
-                    tree.Nodes.Add(new TreeNode("CH" + index) { Tag = new ScopeChannel(FrameKind.Fast, index) });
+                    tree.Nodes.Add(new TreeNode("CH" + index) { Tag = new ScopeChannel(index) });
                 }
             }
             finally { tree.EndUpdate(); }

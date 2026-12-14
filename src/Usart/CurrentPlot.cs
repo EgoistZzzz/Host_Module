@@ -11,13 +11,12 @@ namespace PhaseCurrentHost
 
     internal struct ScopeChannel : IEquatable<ScopeChannel>
     {
-        public readonly FrameKind Kind;
         public readonly int Index;
         internal readonly ScopeSource Source;
         internal bool IsReference { get { return Source == ScopeSource.CanReference; } }
         internal bool IsHostSignal { get { return Source != ScopeSource.Usart; } }
-        public ScopeChannel(FrameKind kind, int index) { Kind = kind; Index = index; Source = ScopeSource.Usart; }
-        internal ScopeChannel(ScopeSource source, int index) { Kind = FrameKind.Fast; Index = index; Source = source; }
+        public ScopeChannel(int index) : this(ScopeSource.Usart, index) { }
+        internal ScopeChannel(ScopeSource source, int index) { Index = index; Source = source; }
         internal static ScopeChannel Reference(int index) { return new ScopeChannel(ScopeSource.CanReference, index); }
         internal static ScopeChannel Feedback(int index) { return new ScopeChannel(ScopeSource.CanFeedback, index); }
         internal static ScopeChannel Meter(int index) { return new ScopeChannel(ScopeSource.Meter, index); }
@@ -31,9 +30,9 @@ namespace PhaseCurrentHost
                 default: throw new ArgumentException("无效的主机信号来源");
             }
         }
-        public bool Equals(ScopeChannel other) { return Kind == other.Kind && Index == other.Index && Source == other.Source; }
+        public bool Equals(ScopeChannel other) { return Index == other.Index && Source == other.Source; }
         public override bool Equals(object value) { return value is ScopeChannel && Equals((ScopeChannel)value); }
-        public override int GetHashCode() { return ((int)Source << 10) + ((int)Kind << 8) + Index; }
+        public override int GetHashCode() { return ((int)Source << 10) + Index; }
         public override string ToString() { return IsHostSignal ? HostNames(Source)[Index] : "CH" + Index; }
     }
 
@@ -113,7 +112,7 @@ namespace PhaseCurrentHost
         float cachedGutter;
         float AxisGutter(float scale)
         {
-            int key = Font.GetHashCode() ^ DeviceDpi ^ LaneCount;
+            int key = Font.GetHashCode() ^ MotorHost.DisplayLayout.DpiFor(this) ^ LaneCount;
             unchecked {
                 for (int lane = 0; lane < LaneCount; lane++) {
                     var range = RangeFor(Stacked ? LaneSeries(lane) : null);
@@ -143,17 +142,17 @@ namespace PhaseCurrentHost
         }
         int LaneOf(ScopeSeries series) { return Stacked && series != null ? series.Lane : 0; }
         RectangleF PlotBounds(ScopeSeries series)
-        { return PlotBounds(ClientRectangle, DeviceDpi / 96f, LaneOf(series)); }
+        { return PlotBounds(ClientRectangle, MotorHost.DisplayLayout.DpiFor(this) / 96f, LaneOf(series)); }
         internal RectangleF LaneBounds(int lane)
-        { return PlotBounds(ClientRectangle, DeviceDpi / 96f, lane); }
+        { return PlotBounds(ClientRectangle, MotorHost.DisplayLayout.DpiFor(this) / 96f, lane); }
 
         ScopeSeries SeriesAt(Point point)
         {
             if (Series.Count == 0) return null;
             if (!Stacked) return Series[0];
             for (int i = 0; i < GroupCount; i++) {
-                RectangleF plot = PlotBounds(ClientRectangle, DeviceDpi / 96f, i);
-                if (point.Y <= plot.Bottom + 7 * DeviceDpi / 96f) return LaneSeries(i);
+                RectangleF plot = PlotBounds(ClientRectangle, MotorHost.DisplayLayout.DpiFor(this) / 96f, i);
+                if (point.Y <= plot.Bottom + 7 * MotorHost.DisplayLayout.DpiFor(this) / 96f) return LaneSeries(i);
             }
             return LaneSeries(GroupCount - 1);
         }
@@ -195,7 +194,7 @@ namespace PhaseCurrentHost
         public PlotZoomRegion HitTest(Point point)
         {
             if (!ClientRectangle.Contains(point)) return PlotZoomRegion.None;
-            float scale = DeviceDpi / 96f;
+            float scale = MotorHost.DisplayLayout.DpiFor(this) / 96f;
             for (int i = 0; i < LaneCount; i++) {
                 RectangleF plot = PlotBounds(ClientRectangle, scale, i);
                 if (plot.Width < 20 || plot.Height < 10) continue;
@@ -338,7 +337,7 @@ namespace PhaseCurrentHost
         public void Render(Graphics g, Rectangle bounds)
         {
             if (bounds.Width < 140 || bounds.Height < 70) return;
-            float scale = DeviceDpi / 96f;
+            float scale = MotorHost.DisplayLayout.DpiFor(this) / 96f;
             g.FillRectangle(Brushes.White, bounds);
             for (int lane = 0; lane < LaneCount; lane++) {
                 ScopeSeries only = Stacked ? LaneSeries(lane) : null;

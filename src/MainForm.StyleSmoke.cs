@@ -210,7 +210,7 @@ namespace MotorHost
                 menu.Close();
             }
             using (var window = new PhaseCurrentHost.PlotWindow(1)) {
-                window.Bind(new PhaseCurrentHost.ScopeChannel(PhaseCurrentHost.FrameKind.Fast, 0));
+                window.Bind(new PhaseCurrentHost.ScopeChannel(0));
                 using (var dialog = new PhaseCurrentHost.PlotSettingsDialog(window)) {
                     dialog.Show(this); CheckLeftMiddleInputs(dialog);
                     CheckFieldBounds(ScopeControl<TextBox>(dialog, "XMinimum").Parent.Parent, report);

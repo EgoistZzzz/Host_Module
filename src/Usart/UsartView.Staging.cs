@@ -166,7 +166,7 @@ namespace PhaseCurrentHost
             try
             {
                 Task<string> save = Task.Run(delegate {
-                    CurrentSample[] data = Receiver.AllCacheSnapshot();
+                    CurrentSample[] data = Receiver.CacheSnapshot();
                     if (data.Length == 0) return null;
                     string file = StagedUsartCapture.NewPath(StagingDirectory, false);
                     StagedUsartCapture.SaveSnapshot(file, data);
@@ -247,14 +247,14 @@ namespace PhaseCurrentHost
                 ReceiverStats stats;
                 if (!previewReceiver.TryStats(out stats) || stats.Running) return;
                 refresh.Stop();
-                if (stats.Error != null || stats.FastChannels == 0)
+                if (stats.Error != null || stats.Channels == 0)
                 {
                     note.Text = stats.Error ?? "暂存文件里没有可显示的采样。";
                     return;
                 }
-                PlotWindow plot = scope.BindChannel(new ScopeChannel(FrameKind.Fast, 0), null, new Point(12, 12));
-                for (int i = 1; i < Math.Min(3, stats.FastChannels); i++)
-                    scope.BindChannel(new ScopeChannel(FrameKind.Fast, i), plot, Point.Empty);
+                PlotWindow plot = scope.BindChannel(new ScopeChannel(0), null, new Point(12, 12));
+                for (int i = 1; i < Math.Min(3, stats.Channels); i++)
+                    scope.BindChannel(new ScopeChannel(i), plot, Point.Empty);
                 double start = previewReceiver.FirstCachedTime, end = previewReceiver.Latest;
                 plot.Chart.View.X = new PlotAxisRange(start, Math.Max(start + .000001, end));
                 plot.Chart.FollowTime = false;
