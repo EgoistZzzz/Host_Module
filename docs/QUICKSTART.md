@@ -175,8 +175,70 @@ syn_data[data_index++] = Vofa.Adata >> 24;
 
 ![波特率校正示例，目标 12000000，推算解码速率 11764705.882 bit/s](images/baud.png)
 
-3. 看窗口下方「目标 → 解码」。图里的 200 MHz、16 倍是示例，软件没有自动测量板子。点「应用」，重新连接。
-4. 在「接收统计」里看同样长的一段时间。有效帧应该持续增加，通道数应该稳定。若「UART 停止位错误」「UART 假起始」还在快速增加，先核对探头接的是哪一路、是否共地、信号有没有反相。
+#### 过采样选 8 倍还是 16 倍？
+
+先在 `Driver/Source/hw_config.c` 搜 `usart_baudrate_set(`，记下调试串口编号。下面以 USART0 为例。再在 Keil 按 **Ctrl + Shift + F** 全工程搜 `usart_oversample_config(`，看有没有针对 **USART0** 的调用。库里的函数定义和头文件声明不算。
+
+```c
+// 找到哪一种，上位机就选哪一种。下面两行是对照示例，不要一起写进固件。
+usart_oversample_config(USART0, USART_OVSMOD_8);   // 选 8 倍
+usart_oversample_config(USART0, USART_OVSMOD_16);  // 选 16 倍
+```
+
+**如果两行都搜不到**，看实际初始化顺序。下面是示例工程的代码节选。
+
+```c
+usart_deinit(USART0);                           // 复位串口
+usart_word_length_set(USART0, USART_WL_8BIT);   // 每个数据字有 8 位
+usart_stop_bit_set(USART0, USART_STB_1BIT);
+usart_parity_config(USART0, USART_PM_NONE);
+usart_baudrate_set(USART0, 12000000U);          // 库函数在这里读取过采样模式
+```
+
+这里的 **`USART_WL_8BIT` 只表示 8 个数据位**，不能据此选 8 倍。这个例子复位后没有另外设置过采样，按该芯片的复位配置选 **16 倍**。不需要为此给固件补一行设置。
+
+**要确认板子实际用的是哪一档**，在 `gd32h7xx_usart.c` 找到 `usart_baudrate_set()`。下面是它选择分频算法的判断条件。
+
+```c
+if (USART_CTL0(usart_periph) & USART_CTL0_OVSMOD) {
+    // OVSMOD = 1，按 8 倍计算
+} else {
+    // OVSMOD = 0，按 16 倍计算
+}
+```
+
+在 Keil 调试时，串口初始化完成后打开 **Peripherals → USART0**，看 **CTL0 → OVSMOD**。如果调试器没有展开位域，就看 CTL0 的第 15 位（从 0 开始）。也可在调试代码里读下面两个值，在 Watch 窗口查看。
+
+```c
+// 放在 USART0 初始化完成后执行一次，调试用
+volatile uint32_t oversample =
+    (USART_CTL0(USART0) & USART_CTL0_OVSMOD) ? 8U : 16U;
+volatile uint32_t usart_hz = rcu_clock_freq_get(CK_USART0);
+```
+
+#### MCU USART 时钟填多少？
+
+`usart_hz` 的单位是 Hz。假如 Watch 显示 `200000000`，窗口里就填 **200**。如果用的是其他串口，去 `usart_baudrate_set()` 找对应的 `case`，照着它读取时钟。有的 UART 直接取总线时钟，别只替换编号。
+
+没有调试器时，可以顺着源码查。示例工程里，`gd32h7xx_usart.c` 的 USART0 分支用了下面这一行。
+
+```c
+uclk = rcu_clock_freq_get(CK_USART0);
+```
+
+再看 `gd32h7xx_rcu.c` 的 `case CK_USART0:`。示例使用默认 APB 时钟源，走的是 `usart_freq = apb2_freq;`。最后看 `system_gd32h7xx.c` 里实际启用的时钟配置。
+
+```c
+RCU_CFG0 |= RCU_AHB_CKSYS_DIV2;   // 系统时钟 400 MHz，AHB 为 200 MHz
+RCU_CFG0 |= RCU_APB2_CKAHB_DIV1;  // APB2 不再分频，仍为 200 MHz
+```
+
+**用界面预览核对一下。** 目标波特率填 12000000，时钟填 200 MHz。按这套库的分频算法，选 16 倍时显示约 11764706 bit/s，选 8 倍时显示 12500000 bit/s。按固件实际设置选，不能看哪个数字更接近目标就选哪个。这里的 8 倍、16 倍也和 DSLogic 的逻辑采样率是两项独立设置。
+
+#### 应用后怎么看结果？
+
+看窗口下方「目标 → 解码」。图里的 200 MHz、16 倍是示例，软件没有自动测量板子。点「应用」，重新连接。
+在「接收统计」里看同样长的一段时间。有效帧应该持续增加，通道数应该稳定。若「UART 停止位错误」「UART 假起始」还在快速增加，先核对探头接的是哪一路、是否共地、信号有没有反相。
 
 ### 时间轴校正
 
