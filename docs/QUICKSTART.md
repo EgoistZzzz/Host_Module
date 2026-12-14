@@ -186,20 +186,99 @@ syn_data[data_index++] = Vofa.Adata >> 24;
 
 **先翻一下 debug.c。** 只有某一路确实发送了定时器当前计数值，且每次读取都在同一计数方向，才勾选校正。CH0 如果发的是电流、转速或普通软件计数，保持关闭。哪怕数字看起来在范围内，选错通道也会把时间算错。
 
-1. 断开 USART，在「接收与记录 → 时间轴设置」勾选「使用 TIMER_CNT 相位校正」。
+1. 断开 USART，打开「接收与记录 → 时间轴设置」。先确认固件发了计数值并核对方向，再勾选「使用 TIMER_CNT 相位校正」。
 2. 对照发送顺序和定时器初始化代码填下面四项。
 
 ![时间轴设置示例，CH0、200 MHz、上限 4999、固定上数段](images/time.png)
 
-| 界面选项 | 去哪里找 |
-| --- | --- |
-| TIMER 通道 (CH) | 数发送顺序。第一个数填 0，第三个数填 2 |
-| 计数时钟 (MHz) | 定时器经过预分频后实际计数的频率。例如每 5 ns 加 1，填 200 |
-| 计数上限 | 看周期寄存器或初始化的 period。数值从 0 到 4999 就填 4999 |
-| 读取时的计数方向 | 读取时总在递增就选「固定上数段」，总在递减就选「固定下数段」。有时递增、有时递减就关掉校正 |
+| 上位机输入框 | 本例填写 | 对照哪一段代码 |
+| --- | --- | --- |
+| TIMER 通道 (CH) | **0** | 把第一个发送块改为发送 `TIMER_CNT(TIMER1)` |
+| 计数时钟 (MHz) | **200** | 定时器输入 200 MHz，`prescaler = 0` |
+| 计数上限 | **4999** | `period = 5000 - 1` |
+| 读取时的计数方向 | **实测后再选** | 看读取 CNT 那一刻的 `TIMER_CTL0_DIR`。截图假设每次都在上数 |
 
-3. 点「应用」，重新连接。查看「接收统计」中的「TIMER 校正帧数」和「TIMER 回退帧数」。前者应增加。后者一直增加，检查通道是否存在、数值是否为范围内的整数。
-4. 如果提示超过半个采样周期，先核对单位和计数上限。不要为了通过检查把上限改小。具体算法见[时间轴示例](TIMER_CNT-TimeAxis.md)。
+#### ① TIMER 通道填几？看 debug.c 里第几个数发的是 CNT
+
+打开 `Driver/Source/debug.c`，搜 `debug_usart_data_transfer()`。示例工程第一个发送块原来写的是 `Vofa.Fdata = ucnt[6];`，这里发的是软件计数。想让 CH0 发定时器读数，就在原位置把这一块改成下面这样。后面四行打包代码保留一份即可。
+
+```c
+// 第一个发送块，对应上位机 CH0
+Vofa.Fdata = (float)TIMER_CNT(TIMER1);
+syn_data[data_index++] = Vofa.Adata;
+syn_data[data_index++] = Vofa.Adata >> 8;
+syn_data[data_index++] = Vofa.Adata >> 16;
+syn_data[data_index++] = Vofa.Adata >> 24;
+```
+
+这样只是替换了一路，帧长不变。想保留 CH0 的原值，也可以改第三个发送块，这时上位机填 **2**。**TIMER1 的 1 是外设编号，和上位机的 CH 编号无关。** 下面查时钟、周期和方向都要查同一个 TIMER1。
+
+#### ② 计数时钟为什么填 200？
+
+打开工程实际编译的 `system_gd32h7xx.c`，先看启用了哪个系统时钟宏，再到对应的初始化函数找分频。下面摘的是同一条时钟配置路径里的三行，文件中并不相邻。
+
+```c
+#define __SYSTEM_CLOCK_400M_PLL0_HXTAL  (uint32_t)(400000000)
+// system_clock_400m_hxtal() 内
+RCU_CFG0 |= RCU_AHB_CKSYS_DIV2;   // AHB  = 400 / 2 = 200 MHz
+RCU_CFG0 |= RCU_APB1_CKAHB_DIV2;  // APB1 = 200 / 2 = 100 MHz
+```
+
+还差一步。这个例子中 TIMER1 在 APB1 上，初始化时清除了 `RCU_CFG1_TIMERSEL`。对照 `gd32h7xx_rcu.c` 里 `rcu_timer_clock_prescaler_config()` 上方的说明，APB1 二分频时定时器输入取 AHB 时钟，所以这里是 **200 MHz**。换了芯片或时钟配置，按实际时钟树核对，不能一律把 APB 时钟乘 2。
+
+再打开 `Driver/Source/hw_config.c`，搜 `timer_init(TIMER1,`，从这一行往上看。一个文件可能反复使用同一个 `timer_initpara`，别抄到别的定时器。
+
+```c
+timer_initpara.prescaler        = 0;                        // 看这里算时钟
+timer_initpara.alignedmode      = TIMER_COUNTER_CENTER_UP;  // 中心对齐
+timer_initpara.counterdirection = TIMER_COUNTER_UP;
+timer_initpara.period           = 5000 - 1;                 // 看这里填上限
+timer_initpara.clockdivision    = TIMER_CKDIV_DIV1;
+timer_initpara.repetitioncounter = 1;
+timer_init(TIMER1, &timer_initpara);
+```
+
+**计数时钟 = 定时器输入时钟 ÷ (prescaler + 1)**。本例 200 ÷ (0 + 1) = 200 MHz，每跳一下是 5 ns。若另一份配置的输入也是 200 MHz，但预分频写的是 1，就填 100。这里只读现有配置，不要为了配合截图去改控制定时器。
+
+#### ③ 计数上限为什么填 4999？
+
+看上面那行 `timer_initpara.period = 5000 - 1;`。计数器能读到 0、1、2，一直到 4999，共有 5000 个取值。输入框要填的是最大读数 **4999**。如果代码写成 `period = PWM_PERIOD - 1`，在 Keil 里跳到 `PWM_PERIOD` 的定义，代入后再减 1。不要填 PWM 频率或通道比较值。
+
+#### ④ 代码里写着 UP，为什么还要看方向？
+
+这里用了中心对齐，计数器会从 0 数到 4999，再从 4999 数回 0。两趟都能读到 1000，所以只看 CH0 的数值猜不出方向。需要确认的是**每次执行到发送代码读 CNT 时，计数器正在往哪边走**。
+
+调试时可以临时借用 CH1 显示方向。下面的代码放在 CH0 打包前，替换第①步那一行读取 CNT 的代码。先读方向，再读计数，最后再看一次方向，避免把刚好折返的样本当成正常值。
+
+```c
+uint32_t dir_before = TIMER_CTL0(TIMER1) & TIMER_CTL0_DIR;
+uint32_t cnt = TIMER_CNT(TIMER1);
+uint32_t dir_after = TIMER_CTL0(TIMER1) & TIMER_CTL0_DIR;
+
+Vofa.Fdata = (float)cnt;  // CH0，后面保留原来的四行打包代码
+```
+
+接着把**第二个发送块**的赋值换成下面这行。两个块要在同一作用域内，各自保留四行打包代码。这里借用了原有的两路，没有新增通道。
+
+```c
+Vofa.Fdata = (dir_before != dir_after) ? -1.0f
+                                       : (dir_after ? 1.0f : 0.0f);  // CH1
+```
+
+先关着校正，按工程流程编译、更新开发板，录一小段数据看 CH1。最好在实际要用的采样条件下看完整一段，别只看某一帧。
+
+| CH1 看到什么 | 「读取时的计数方向」怎么选 |
+| --- | --- |
+| 始终是 0 | 固定上数段 |
+| 始终是 1 | 固定下数段 |
+| 0 和 1 都有，或出现 −1 | 先关掉校正。前者说明读取跨了两个方向，−1 表示读数前后方向发生了变化 |
+
+确认后可以把 CH1 换回原变量，CH0 继续发 CNT。如果调整了中断触发点、计算量或发送位置，重新检查方向。上位机只用配置的 CNT 通道，临时的 CH1 供人核对，不会自动切换方向。
+
+#### 最后检查一次
+
+点「应用」，重新连接。查看「接收统计」中的「TIMER 校正帧数」和「TIMER 回退帧数」。前者应增加。后者一直增加，检查通道是否存在、数值是否为范围内的整数。
+如果提示超过半个采样周期，先核对单位和计数上限。不要为了通过检查把上限改小。具体算法见[时间轴示例](TIMER_CNT-TimeAxis.md)。
 
 校正只移动采样点的时间位置，不改通道数值，也不能补回丢失的帧或让 CAN 与串口精确同步。
 
