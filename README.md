@@ -4,6 +4,12 @@
 
 **[下载 Windows x64 便携包](https://github.com/EgoistZzzz/Host_Module/releases/latest/download/Host_Module-windows-x64.zip)** · [版本说明和校验文件](https://github.com/EgoistZzzz/Host_Module/releases/latest) · [操作手册](docs/QUICKSTART.md) · [从源码构建](docs/BUILD.md)
 
+## 驱动与连接
+
+[.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) · [CH9111 串口驱动](https://www.wch.cn/downloads/CH343SER_EXE.html) · [CANable 2.0 串口模式](https://canable.io/getting-started.html) · [DSLogic U3Pro16 驱动与 DSView](https://www.dreamsourcelab.com/download/) · [VC++ x64 运行库](https://aka.ms/vc14/vc_redist.x64.exe)
+
+[二次开发需要装什么](docs/QUICKSTART.md#开发环境) · [如何确认驱动装对了](docs/QUICKSTART.md#驱动和运行环境) · [查找 COM 口](docs/QUICKSTART.md#自动查找串口) · [CAN 参数怎么填](docs/QUICKSTART.md#can-参数怎么填) · [按钮和控件速查](docs/QUICKSTART.md#按钮和控件速查)
+
 ## 图文指南
 
 **[打开图文使用说明](docs/QUICKSTART.md)** · [如何对齐固件波特率](docs/QUICKSTART.md#波特率怎么对上) · [改 debug.c 和查变量](docs/QUICKSTART.md#自定义串口输出) · [波特率校正](docs/QUICKSTART.md#波特率校正) · [时间轴校正](docs/QUICKSTART.md#时间轴校正) · [录波和回放](docs/QUICKSTART.md#保存与回放)
@@ -25,11 +31,13 @@
 | 采集 UART 逻辑信号 | 选择 DSLogic |
 | 同时看扭矩、转速和功率 | 在「扭矩仪」选择串口，连接后点击「显示测量曲线」 |
 | 保留刚才的数据 | 点「暂存缓存」，在「接收与记录 → 暂存文件」回放，再另存为 CSV、MAT 或 BIN |
-| 查版本或升级固件 | 在 CAN 空闲时打开「查询与设置」。升级前核对[设备与固件要求](docs/QUICKSTART.md#固件升级) |
+| 查版本或升级固件 | 在 CAN 空闲时打开「查询与设置」。升级前核对[设备与固件要求](docs/QUICKSTART.md#查询设置与升级) |
 
 **暂停曲线时设备仍会运行。** 接入台架前请核对协议、关节 ID、限速和限流。经典 CAN 停止时只停止发帧，设备是否禁能需另行确认。
 
 ## 克隆后如何生成 EXE
+
+只改 C# 界面或协议，直接运行下方的 C# 测试命令。需要打完整包时安装 Rust 和 MSVC，生成离线 HTML 手册还需 PowerShell 7。[安装与自检步骤](docs/QUICKSTART.md#开发环境)。
 
 在根目录双击 **Build.cmd**，它会运行测试，生成 `MotorHost.exe`、`tools/DSLogicBridge.exe` 和 `dist/` 下的压缩包。完整构建还需 Rust stable MSVC、Visual Studio C++ Build Tools 和 Windows SDK。
 

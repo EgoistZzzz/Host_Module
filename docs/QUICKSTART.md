@@ -2,6 +2,8 @@
 
 第一次用，先花一分钟跑一遍模拟演示。接好设备后，可以直接跳到下面几处。
 
+[驱动和运行环境](#驱动和运行环境) · [开发环境](#开发环境) · [自动查找串口](#自动查找串口) · [CAN 参数](#can-参数怎么填) · [控件速查](#按钮和控件速查)
+
 [改 debug.c](#自定义串口输出) · [波特率校正](#波特率校正) · [时间轴校正](#时间轴校正) · [录波、导出和回看](#保存与回放)
 
 ## 1　第一次打开
@@ -12,6 +14,52 @@
 4. 第一行 CAN 负责控制，第二行 USART 负责看数据，两行可以单独用。界面太挤可收起左栏，或在右下角调整缩放。
 
 ![主窗口，上排 CAN，下排 USART，左侧控制，右侧看数据](images/start.png)
+
+### 驱动和运行环境
+
+直接使用便携版，不需要安装 Rust、Visual Studio、Git、Python、MATLAB 或 Keil。只想先试界面，满足第一行就能用「模拟演示」。接硬件时，按手上的设备选下面几行。
+
+| 用途 | 设备或环境 | 下载和安装 | 装好后看哪里 |
+| --- | --- | --- | --- |
+| 运行上位机 | Windows 10/11 x64，.NET Framework 4.8 或兼容的更新版 | [微软 .NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48)，选 Runtime。能正常启动可跳过 | 双击 MotorHost.exe 能打开主窗口 |
+| 读板子的调试串口 | 沁恒 WCH CH9111，USB 转 UART | [官方 CH343SER.EXE](https://www.wch.cn/downloads/CH343SER_EXE.html)，驱动名写着 CH343，也支持 CH9111 | 设备管理器 → 端口，找到 USB-Enhanced-SERIAL CH9111 (COM…) |
+| 收发 CAN 报文 | [CANable 2.0](https://canable.io/) 或兼容适配器，使用 SLCAN 串口固件 | 一般由 Windows 自动加载 [USB 串口驱动 usbser.sys](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-driver-installation-based-on-compatible-ids)。另见 [CANable 使用指南](https://canable.io/getting-started.html) | 端口下出现 USB 串行设备 (COM…)，再用 CAN 行「查找」验证 |
+| 用逻辑分析仪采集 TX | [DreamSourceLab DSLogic U3Pro16](https://www.dreamsourcelab.com/product/dslogic-series/) | [DSView 官方下载](https://www.dreamsourcelab.com/download/)，选 Windows 64-bit，按安装向导安装设备驱动。桥接程序使用 [WinUSB](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/winusb-installation) | DSView 能识别设备。它直接走 USB，不占 COM |
+| 启动 DSLogic 桥接程序 | Microsoft Visual C++ v14 x64 运行库 | [微软 x64 安装包](https://aka.ms/vc14/vc_redist.x64.exe) · [微软下载说明](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/) | 缺 VCRUNTIME140.dll 时安装或修复，再重开程序 |
+
+**先分清两根 USB 线。** CH9111 是 USB 转串口芯片。看到这个名字，只能说明电脑认出了串口。接在板子 TX 上，就在 USART 行选它。要在 CAN 行使用，模块还得能处理 SLCAN 命令。即使同一块转接板上有 CH9111，也要看它运行什么协议。只有原生 CAN 接口、没有串口的 candleLight 模式不能直接在这里选。
+
+**第一次接设备，建议一根一根插。**
+
+1. 按 Win + X 打开「设备管理器」，展开「端口 (COM 和 LPT)」。插上转接器，记下新出现的那一项。换电脑后 COM 号可能会变。
+2. 名字都叫「USB 串行设备」时，右键设备 → 属性 → 详细信息 → 硬件 ID。参考样机的 CH9111 为 `1A86:55E9`，CANable 2 兼容接口为 `16D0:117E`。这些编号只供人工核对，程序找端口时看实际通信。
+3. **用 DSLogic**，先用 DSView 识别并完成初始化，再彻底退出 DSView，保持设备插着。回到 MotorHost，选「DSLogic」。当前桥接程序只识别 U3Pro16（`2A0E:002A`），保留解压目录里的 `tools/DSLogicBridge.exe`。同系列其他型号即使能用 DSView，也不一定能在这里连接。
+4. 若 DSView 能用、这里找不到，先确认 DSView 已退出。打开解压目录，在地址栏输入 `cmd` 回车，运行 `tools\DSLogicBridge.exe --list`。看到 U3Pro16 和 `devices=1` 说明桥接程序能枚举一台设备。`devices=0` 时先核对型号、USB 线和驱动。若提示缺运行库，按上表最后一行处理。
+
+### 自动查找串口
+
+**「查找」解决的是哪一个 COM 口。波特率要先选好。** 选错了波特率，查找不会挨个换速度重试。DSLogic 走 USB，不用这一步。
+
+1. 断开要查找的那一路，关闭占用目标端口的串口助手、抓包工具或另一份上位机。已经在本程序其他通道使用的端口会跳过。
+2. 按下表设置，点对应的「查找」。候选端口默认勾选，先取消无关设备，尤其是会把串口数据当作命令执行的设备。若拿不准，先只接要找的那一个。
+3. 点「开始查找」。程序逐个检查，点「取消查找」可以中止。图中的端口号是演示用的。
+
+![CAN 查找窗口，示例中取消勾选了无关的 COM12](images/find.png)
+
+| 在哪儿点 | 查找前先做什么 | 怎样算找到了 |
+| --- | --- | --- |
+| CAN 行 → 实际适配器 | 在「CAN 设置 → 串口波特率」选适配器的速度，默认 1000000 | 发 `V` 加回车查询适配器版本。识别标准 SLCAN 版本应答或 CANable 2 的 Git 版本回包。不会打开 CAN 总线，关节不通电也能找适配器 |
+| USART 行 → 实际串口 | 波特率与调试 TX 一致，板子正在持续发 JustFloat | 只听不发。约 1 秒内要读到至少 3 个连续、通道数相同、数值有效的帧，已处理字节中有效数据至少占 80% |
+| 扭矩仪 → 仪表串口 | 仪表上电，波特率与面板一致，默认 19200、8N1，模式 1、地址 001 | 发 Modbus 03 读测量值。核对地址、12 字节数据和 CRC。即使扭矩为零，有效回包也能识别 |
+
+**看结果。** 只有一个匹配时自动填入 COM，仍需点「连接」或「连接仪表」。匹配多个时关闭查找窗口，手动选列表中对应的 COM。没有匹配时保留原选择，别把原来显示的 COM 当成查找结果。
+
+| 查找窗口显示 | 接下来怎么做 |
+| --- | --- |
+| 没有可用串口 / 占用或无权限 | 先看设备管理器有没有 COM，再检查其他软件和已连接通道 |
+| 已有数据流，跳过发送 | CAN 和仪表查找遇到主动发数据的端口会跳过，避免往上面写查询命令。若是调试数据，改用 USART 查找 |
+| 无数据 | 确认供电和线缆。USART 要有持续输出，CAN 适配器要能响应版本查询 |
+| 协议不符 | 收到了字节，格式没对上。核对所选设备、串口速度和输出协议。有些适配器版本应答格式不同，确认支持 SLCAN 后可手选端口 |
 
 ## 2　接板子看串口数据
 
@@ -106,8 +154,8 @@ syn_data[data_index++] = Vofa.Adata >> 24;
 ![选择 DSLogic 后的采集设置和右下方波特率校正入口](images/logic.png)
 
 1. 安装设备驱动，必要时先用 DSView 初始化，再退出 DSView。探头接调试 TX 并共地。
-2. 选「DSLogic」，选择探头实际接的通道，默认 D4。窗口窄时展开「采集设置」。通常保持不反相。
-3. 波特率仍照固件填。「逻辑采样率」可从 100 MS/s 试起，表示分析仪每秒读一亿次高低电平。上面的 Hz 仍填每秒数据组数。
+2. 选「DSLogic」，选择探头实际接的通道，默认 D4。窗口窄时展开「采集设置」。D0～D15 选一路，门限为 2.4 V。普通 UART 保持不反相，经过反相电路才勾「反相」。
+3. 波特率仍照固件填。「逻辑采样率」可从 100 MS/s 试起，表示分析仪每秒读一亿次高低电平。上面的 Hz 仍填每秒数据组数。逻辑采样率至少为解码波特率的 8 倍。比如实际 15 Mbit/s 需要至少 120 MS/s，从 100、250、500 三档里先选 250。
 4. 点「连接」，看「接收与记录」里的有效帧是否持续增加。碰到问题，先分清是**数据读错了**，还是**横轴时间不对**。
 
 ### 波特率校正
@@ -157,12 +205,49 @@ syn_data[data_index++] = Vofa.Adata >> 24;
 
 ## 3　通过 CAN 控制电机
 
-![左侧 CAN 设置，可见总线速率、适配器串口速率、软件限速和限流](images/bus.png)
+### CAN 参数怎么填
 
-1. 断开 CAN 后选协议。CiH408 用 CAN FD，默认仲裁 1 Mbit/s、数据 5 Mbit/s、BRS 关闭。E V1.2 用经典 CAN，1 Mbit/s，另选谐波或行星反馈布局。按设备要求核对「CAN 设置」。
-2. 选「实际适配器」，核对适配器串口速率、软件限速和限流。这里的串口速率管电脑与 CAN 适配器之间的通信，与第 2 节分别设置。
-3. 选 COM，或用「查找」查询适配器版本。每次查找前取消勾选无关设备。只匹配一个时自动选中，多个时手选。填关节 ID，点 CAN 行「连接」。不知道 ID 时只接一个关节，使用「查询 ID」。
-4. 先看「实时反馈」和左下「发送预览」，核对目标关节、方向、单位和限制。反馈斜杠左边是测量值，右边是已发送的参考值或限幅。
+先断开 CAN，选左上角的协议，再打开左侧「CAN 设置」。切换协议会重置运动目标和部分参数，连接后设置锁定。改完重新连接才会应用。
+
+```text
+电脑 ── 串口波特率 ── USB 转 CAN 适配器 ── 仲裁域 / 数据域 ── 关节
+电脑 ── USART 行的波特率 ── USB 转串口 ── 调试 TX
+```
+
+这两行可以同时用。举例说，调试 TX 改成了 12000000，只改顶部 USART 行。CAN 适配器仍然用原来的串口速度。
+
+![CAN FD 设置，图中数据域选了 5 Mbit/s，BRS 关闭](images/bus.png)
+
+| 控件 | 具体管什么 | 怎么选 |
+| --- | --- | --- |
+| 帧格式 | 显示当前协议使用的帧类型。两种协议都用 11 位标准 ID | 随左上角协议切换。设备要求 CAN FD 时选 CiH408，经典 CAN 选 E V1.2 |
+| 串口波特率 | 电脑跟 USB 转 CAN 适配器说话的速度 | 默认 1000000，8N1、无流控。按适配器说明选。能查到适配器后，别为了改总线速度又动这一项 |
+| 仲裁域速率 | CAN 报文开头发送 ID、争用总线时的速度 | 按总线配置选。设备写 500 kbit/s 就选 500 kbit/s，写 1 Mbit/s 就选 1 Mbit/s。经典 CAN 在本程序固定为 1 Mbit/s |
+| 数据域速率 | CAN FD 切换速率后传有效数据的速度 | 可选 2 或 5 Mbit/s，默认 5。按设备要求选，适配器也要支持该档位 |
+| BRS 速率切换 | 决定本机发出的 FD 帧到数据段时要不要换速 | 设备明确要求切速才开启。默认关闭。图里虽然显示 5 Mbit/s，发出的数据段仍按仲裁速率走 |
+| 经典反馈布局 | 决定一帧里哪些位要解成位置、速度、电流 | 对照设备协议选「谐波 24/16/16 位」或「行星 16/12/12 位」。有回包但读数离谱，先核对这个 |
+| 软件限速 (rpm) | 上位机允许输入的输出轴转速上限 | 检查速度目标、位置模式限速和混合模式目标速度。目标为负时也按绝对值检查 |
+| 软件限流 (A) | 上位机允许输入的电流上限 | 检查电流目标、速度和位置模式的 Iq 限幅。不会限制混合模式的前馈，也不会写进驱动器 |
+| 恢复默认设置 | 重置本页速率、BRS 和软件限值 | 不改关节参数或 ID。经典反馈布局仍要自己核对 |
+
+**按设备说明举三个例子**
+
+- 写着「FD，仲裁 1M，数据 2M，BRS 开」时，选 1 Mbit/s、2 Mbit/s、开启。
+- 写着「FD，1M，不切速」时，选 1 Mbit/s、关闭 BRS。连接时程序仍会向适配器下发数据域配置，若提示适配器拒绝配置，核对它支持的 FD 指令和速率。
+- 写着「经典 CAN，1M」时，切换到 E V1.2。数据域和 BRS 隐藏是正常的。若设备要求经典 500 kbit/s，当前经典协议无法直接匹配。
+
+![经典 CAN 只显示仲裁域、串口波特率、反馈布局和软件限值](images/classic.png)
+
+点「恢复默认设置」后，FD 的软件限速、限流分别为 100 rpm、19 A，经典 CAN 为 61.1 rpm、2.8 A。两者的仲裁域默认都是 1 Mbit/s，适配器串口默认都是 1000000。
+
+**软件限值怎么调？** 先按设备允许范围和本次试验上限设置，再去「运动控制」填目标。例如本次只允许到 20 rpm，软件限速填 20，输入 30 rpm 会被拒绝，程序不会自动改成 20 发出去。默认值是软件初值，不能拿来判断设备能承受多少。软件检查也不能替代驱动器侧保护。
+
+### 从连接到收到反馈
+
+1. 选择「实际适配器」，点「查找」或手选 COM，点 CAN 行「连接」。只要调试界面时选「模拟演示」，无需打开实机端口。
+2. **「查找」找的是适配器，「查询 ID」问的是总线上的关节。** 连接成功、没有运行运动任务时才能查询 ID。首次查询建议只接一个目标。顶部 ID 填十进制 1～255。
+3. 在「查询与设置」里，FD 可查当前状态，经典 CAN 可查当前位置。看「通信日志」里有没有对应回包，再考虑发送运动目标。
+4. 能查到 COM 却查不到 ID，优先核对关节供电、CAN_H / CAN_L、总线终端、协议和仲裁域速率。查到了适配器，只证明电脑跟适配器之间能通信。
 
 ### 选运动模式
 
@@ -182,10 +267,10 @@ syn_data[data_index++] = Vofa.Adata >> 24;
 
 ![查询与设置，先选操作，再核对目标和提示](images/query.png)
 
-1. 停止运动发送，在「查询与设置」选择操作，点「发送查询 / 设置」。可按协议查询 ID、MCUID、版本、状态或位置，结果看页面提示和「通信日志」。
-2. 改 ID、设置当前位置为零点、广播重置 ID 前只接目标关节，确认停机并记录原值。改 ID 后用新 ID 查询。风扇启停等操作以当前协议支持项为准。
+1. 先停发运动指令，打开「查询与设置」，选择操作后点「发送查询 / 设置」。两种协议都能查关节 ID 和固件版本，设备需实现对应命令。FD 还可查 MCUID（芯片唯一编号）和当前状态，经典 CAN 可查当前位置。
+2. 「修改关节 ID」要填与当前值不同的新 ID。「设置当前位置为零点」会把此刻的位置写入设备，重新上电仍生效。写入前只接目标关节，确认停机并记录原值。超时先查询核实，不要连续点写入。
 3. **固件升级仅适用于兼容的 CiH408 设备**。确认已停机、单机连接、供电稳定，设备有对应升级引导程序。在「查询与设置 → 固件升级」选择匹配本机、链接到 `0x08040000` 的应用 BIN 或 HEX。
-4. 核对目标、当前版本和目标版本，按提示开始。等待传输、复位和版本复核完成。停止只能取消后续发送，已提交的安装仍可能继续。升级流程仅通过模拟器验证。
+4. 「目标版本」从文件内容识别时为只读。若只从文件名预填或需要手填，请先和发布说明核对。确认无误再点「开始升级」，点「取消」退出。等待传输、复位和版本复核完成。停止只能取消后续发送，已提交的安装仍可能继续。升级流程仅通过模拟器验证。
 
 ## 4　看图、录波和回放
 
@@ -270,7 +355,45 @@ syn_data[data_index++] = Vofa.Adata >> 24;
 3. 「目标频率」选「最快」或输入 1–1000 Hz，按 Enter 或「应用」。这是电脑每秒尝试查询的次数，实际收到多少看「实测」。
 4. 点「测量曲线」，查看扭矩、转速、功率三栏。仅看仪表时无需连接电机 CAN 或调试串口。
 
-## 6　常见问题
+## 6　界面操作
+
+### 按钮和控件速查
+
+#### 控制区和反馈
+
+| 在哪里 | 作用 |
+| --- | --- |
+| 顶部「收起面板」 / 「控制面板」 | 隐藏或展开左栏，给绘图区腾空间。不会断开连接或停止发送 |
+| 运动控制 → 填入当前角度 | 把最近 500 ms 内收到的输出轴角度填到目标框。只填数值，不改零点。没有新反馈时先检查连接 |
+| 运行时长 / 发送频率 | 时长填 0 会持续运行，最长可填 3600 秒。FD 可选 20、25、50、100、200 Hz，经典 CAN 固定 200 Hz。50 Hz 相当于每 20 ms 发一条控制指令 |
+| 波形频率 / 上升、保持、下降时间 | 波形频率决定目标每秒重复几次，跟发指令的频率分开。比如 1 Hz 正弦、50 Hz 发送，每周期约发 50 个目标。梯形波用三个时间段决定形状 |
+| 实时反馈 | 角度、转速和 Iq 一栏，斜杠左边是反馈，右边是已发出的参考或限幅。「电机 / MOS」则是两处温度。没有读数时显示横线 |
+| 发送预览 / 复制发送预览 | 展开看当前设置将生成的报文，复制可发给同事核对。预览和复制都不会发帧。要看实际收发，打开通信日志 |
+| 底部 TX / RX | 查看 CAN 发送和接收计数。TX 增加但 RX 不动时，先看通信日志里有没有设备答复 |
+
+#### 实时曲线上的按钮
+
+| 按钮 | 什么时候用 |
+| --- | --- |
+| 时间 / 暂停显示 | 10、30、60 秒决定显示多宽的时间段。暂停时仍收数据。想保留眼前画面用「保存图片」，「导出 CSV」导出当前 CAN 反馈缓存 |
+| 同步 X 轴 / 对齐 X 轴 | 勾选同步，拖一张图时其他图跟着走。只想对齐这一次，先操作参照图，再点「对齐 X 轴」。各自的纵轴范围保留 |
+| 适配数据 / 恢复自动 | 前者按当前数据整理一次范围，仍保留手动缩放状态。后者恢复自动跟随，适合找不到最新数据时使用 |
+| 放大绘图区 / 恢复反馈区 | 切换绘图区占用的空间，不改变采样和发送速度 |
+| 清除标签 / 清空曲线 | 前者只删点上的标注。后者清掉 CAN 曲线历史，要留数据请先导出 |
+| USART 通道曲线 → 追上最新 / 联动各图 X | 看完旧数据后点「追上最新」。勾选联动，各窗一起看同一段时间。点图窗右上角 × 只关这张图 |
+
+#### 通信日志和串口诊断
+
+![通信日志，右上角可分别控制 CAN 与 USART 自动存盘](images/logs.png)
+
+- **跟随最新**勾上时自动滚到底部。想核对前几条报文就取消勾选。「清空」清界面列表，磁盘里的旧日志还在。窗口窄时展开「日志选项」。
+- **CAN 自动存盘 / USART 自动存盘**分别控制两路诊断日志。关掉其中一路，接收和手动录波照常进行。重新打开会新建日志文件。查文件去「USART 数据 → 接收与记录 → 打开日志目录」。
+- **数据打印 → 冻结数据表**只停住表格，方便抄数。「事件日志」看连接、录波、转换和保存结果。
+- **原始接收 / 诊断**上半页看接收频率、数据量和估算线路占用，下半页看最近的十六进制字节。看到字节在变、有效帧却一直为 0，先查波特率和 JustFloat 帧尾。字节数也不动，先查端口和接线。
+
+![模拟输入的原始接收与诊断页，上方看统计，下方看字节](images/diagnostic.png)
+
+## 7　常见问题
 
 | 现象 | 先检查 |
 | --- | --- |
@@ -278,6 +401,74 @@ syn_data[data_index++] = Vofa.Adata >> 24;
 | 查找不到，手动能连 | CAN 查找依赖适配器版本应答，USART 查找需要板子正在连续发数据，仪表查找需要有效测量回包 |
 | 有字节，无曲线 | 核对波特率位数、8N1、JustFloat 帧尾和有效帧，再把 CH 拖到画布 |
 | 曲线时间快了或慢了 | 看每秒实收帧数，核对「采样率 (Hz)」。改波特率不会修正已录文件的时间轴 |
-| 想找日志或恢复布局 | 「接收与记录」可打开目录。「通信日志」可分别开关 CAN 和 USART 自动存盘，与手动录波独立。正常退出保存设置和布局，下次仍要手动连接 |
+| 想找日志或保留布局 | 「接收与记录」可打开目录。「通信日志」可分别开关 CAN 和 USART 自动存盘，与手动录波独立。正常退出保存设置和布局，下次仍要手动连接 |
+
+## 8　二次开发
+
+### 开发环境
+
+如果你只下载了 `Host_Module-windows-x64.zip`，里面是能直接运行的程序。要改代码，另取[源码 ZIP](https://github.com/EgoistZzzz/Host_Module/archive/refs/heads/main.zip) 完整解压，或者装 [Git for Windows](https://git-scm.com/install/windows)，在准备存放工程的目录打开 PowerShell，执行下面两行。
+
+```powershell
+git clone https://github.com/EgoistZzzz/Host_Module.git
+cd Host_Module
+```
+
+**选工具看你要改哪部分。** 普通用户只需第 1 节的运行环境和所接设备的驱动。编译、跑离线测试不需要接电机、装串口驱动或插逻辑分析仪。
+
+| 你要做什么 | 代码在哪儿 | 要装什么 |
+| --- | --- | --- |
+| 改按钮、界面、CAN 协议、串口解码、波形、录波或仪表 | `src/MainForm`、`src/Controls`、`src/Can`、`src/Usart`、`src/Instruments` | Windows x64、Windows PowerShell 5.1、[.NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48) 及自带的 C# 编译器。编辑器可用 [VS Code](https://code.visualstudio.com/download) |
+| 修改 DSLogic 直接读 USB 的代码 | `native/dslogic-usb`、`native/dslogic-bridge` | Windows x64、Windows PowerShell、[Rust 官方安装器](https://rust-lang.org/tools/install/)、[Visual Studio Build Tools](https://visualstudio.microsoft.com/zh-hans/downloads/) 和 [Windows SDK](https://developer.microsoft.com/en-us/windows/downloads/windows-sdk/) |
+| 重新生成完整 Windows 便携包 | `Build.cmd` 和 `tools` | 上面两套都要。要把图文手册生成 Guide.html，再安装 [PowerShell 7](https://learn.microsoft.com/zh-cn/powershell/scripting/install/install-powershell-on-windows) 并确保能运行 pwsh |
+| 只改板端 debug.c | 对应的固件工程 | 用原工程指定的编译器、芯片支持包和下载工具。上位机仓库不含板端工程，改发送变量通常无需重编上位机 |
+
+#### 只改 C#，先跑这一步
+
+在有 `Build.cmd` 的目录打开 PowerShell。关掉正在运行的 MotorHost，执行下面三行。
+
+```powershell
+(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full').Release
+Test-Path "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\BuildAll.ps1 -CsOnly -Test
+```
+
+第一行应为 **528040 或更大**，见[微软检测方法](https://learn.microsoft.com/zh-cn/dotnet/framework/install/how-to-determine-which-versions-are-installed)。第二行通常为 True，脚本还会查 Framework 目录。第三行编译并跑 CAN、USART 离线测试。看到 **BUILD PASS**，打开根目录 `MotorHost.exe`，先用模拟演示验证改动。
+
+- 项目直接用 `csc.exe` 编译 WinForms，按 C# 5 语法写。无需安装 NuGet、Rust、完整 Visual Studio 或另建解决方案。只装新版 .NET SDK 不能代替 .NET Framework。
+- `-CsOnly` 不会生成 USB 桥接程序。调试 DSLogic 实时采集还要有匹配的 `tools/DSLogicBridge.exe`。仅改 DSLogic 的 UART 解码仍然属于 C# 部分。
+
+#### 改 USB 桥接或打完整包
+
+1. 在微软下载页选 **Build Tools**。安装器里勾选「使用 C++ 的桌面开发」，确认有 MSVC x64/x86 编译工具和 Windows 10 或 11 SDK。运行库只能用来运行程序，开发还需要这里的链接器和 SDK。
+2. 用 rustup 安装 Windows x64 的 stable MSVC 工具链，包含 rustc 和 Cargo。脚本最低检查 Rust 1.85，建议用当前 stable。若还要生成 HTML，安装 PowerShell 7 后重新打开终端。
+3. 在开始菜单打开 **Developer PowerShell for VS**，切到项目根目录，逐行检查。
+
+```powershell
+rustc -Vv
+cargo --version
+rustup target list --installed
+where.exe link
+pwsh -NoProfile -Command '$PSVersionTable.PSVersion'
+```
+
+目标列表里应有 `x86_64-pc-windows-msvc`。缺少时执行 `rustup target add x86_64-pc-windows-msvc`。链接器路径应指向 Visual Studio 的 MSVC 工具目录。如果第一条路径指向 Cygwin 或其他同名程序，改用 VS 的 x64 开发者命令行。最后一行只检查 HTML 手册生成环境。
+
+4. 按目的选一条命令。首次构建 Rust 需要联网下载 `native/Cargo.lock` 锁定的依赖。
+
+```powershell
+# 只编译和测试 USB 桥接，更新 tools\DSLogicBridge.exe
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\BuildNative.ps1 -Test
+
+# 完整编译、测试、打包
+.\Build.cmd
+
+# 依赖已缓存，离线重建
+.\Build.cmd -Offline
+```
+
+5. 完整构建成功后，发给使用者的是 `dist/Host_Module-windows-x64.zip`。解压确认有主程序、配置、tools 下的桥接程序以及手册。没有 pwsh 时仍能打包，手册保留为 README.md。失败先看 `dist/build-logs` 里最新一份日志。
+
+**改完代码要重新构建。** 已有 EXE 时双击 Start.cmd 会直接打开它。运行程序、编译和打包都不会自动上传 GitHub。更多选项见[构建说明](https://github.com/EgoistZzzz/Host_Module/blob/main/docs/BUILD.md)。
 
 截图来自离线界面和模拟数据。设备接线、运动和升级前请核对设备说明书。

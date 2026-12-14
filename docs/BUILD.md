@@ -1,5 +1,7 @@
 # 一键构建
 
+[仅使用便携包所需的环境与驱动](QUICKSTART.md#驱动和运行环境) · [二次开发工具下载、安装和环境自检](QUICKSTART.md#开发环境)
+
 ## 最直接的用法
 
 clone 后双击根目录 **Build.cmd**，依次完成：环境检查 → C# 编译和测试 → Rust 测试和 release 编译 → 复制桥接 → 便携包与源码包 → 文件哈希。构建不打开真实串口、USB 或电机。
@@ -20,7 +22,8 @@ clone 后双击根目录 **Build.cmd**，依次完成：环境检查 → C# 编�
 
 | 项目 | 要求 |
 |---|---|
-| 系统 | Windows x64 |
+| 系统 | Windows x64，Windows PowerShell 5.1 |
+| 离线 HTML 手册 | [PowerShell 7](https://learn.microsoft.com/zh-cn/powershell/scripting/install/install-powershell-on-windows)，找不到 pwsh 时仅打包 Markdown 和配图 |
 | C# | .NET Framework 4.8 或更新的兼容 4.x。不需要 NuGet 或 Visual Studio C# 工程 |
 | Rust | stable MSVC，支持 edition 2024，最低环境检查 1.85。建议使用当前 stable |
 | 链接工具 | Visual Studio Build Tools 的“使用 C++ 的桌面开发”，含 MSVC x64/x86 和 Windows SDK |
@@ -86,6 +89,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\BuildNative.ps1 
 `tools/Build.ps1 -Test` 仍只构建/测试 C#。`tools/Build.ps1 -BuildNative -Test` 也可构建测试两部分。完整流程优先使用 tools/BuildAll.ps1 或 Build.cmd。
 
 ## 故障处理
+
+- 找到了错误的 link.exe：在 VS 的 x64 开发者命令行中执行 `where.exe link`，确认 MSVC 链接器排在第一位，再执行 `Build.cmd`。
 
 - 输出被占用：关闭正在运行的上位机/桥接，再重建。脚本不强杀用户进程。
 - 缺 Rust：安装 stable MSVC 并重新打开终端。缺目标库时执行 `rustup target add x86_64-pc-windows-msvc`。
