@@ -41,12 +41,12 @@ namespace MotorHost.Usart
             heading.Dock = DockStyle.Fill; heading.Margin = new Padding(0, 2, 0, 1);
             heading.TextAlign = ContentAlignment.MiddleLeft;
             pane.Controls.Add(heading, 0, 0);
-            pane.Controls.Add(new Label { Text = "拖到「通道曲线」页签或双击预览", Dock = DockStyle.Fill,
+            pane.Controls.Add(new Label { Text = "拖入 BIN / CSV / MAT，选中后点回放", Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true }, 0, 1);
             pane.Controls.Add(stagedCaptures, 0, 2);
             var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty };
             for (int i = 0; i < 3; i++) actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
-            AddRecordAction(actions, 0, "预览", delegate { PreviewStagedCapture(stagedCaptures.SelectedItem as CaptureItem); });
+            AddRecordAction(actions, 0, "回放", delegate { PreviewStagedCapture(stagedCaptures.SelectedItem as CaptureItem); });
             AddRecordAction(actions, 1, "另存到本机", async delegate { await ExportStagedCapture(stagedCaptures.SelectedItem as CaptureItem); });
             deleteCapture = AddRecordAction(actions, 2, "删除暂存", async delegate {
                 var item = stagedCaptures.SelectedItem as CaptureItem;
@@ -59,6 +59,32 @@ namespace MotorHost.Usart
             deleteCapture.Enabled = false;
             stagedCaptures.SelectedIndexChanged += delegate { deleteCapture.Enabled = !deletingCapture && stagedCaptures.SelectedIndex >= 0; };
             pane.Controls.Add(actions, 0, 3);
+            foreach (Control target in pane.Controls.Cast<Control>().Concat(new Control[] { pane }))
+            {
+                target.AllowDrop = true;
+                target.DragEnter += delegate(object sender, DragEventArgs e) {
+                    var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                    e.Effect = files != null && files.Length > 0 && files.All(StagedUsartCapture.IsSupported)
+                        ? DragDropEffects.Copy : DragDropEffects.None;
+                };
+                target.DragDrop += async delegate(object sender, DragEventArgs e) {
+                    var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                    if (files == null || !files.All(StagedUsartCapture.IsSupported)) return;
+                    string first = null;
+                    try
+                    {
+                        Directory.CreateDirectory(StagingDirectory);
+                        foreach (string file in files)
+                        {
+                            string copy = Path.Combine(StagingDirectory, "导入_" + Guid.NewGuid().ToString("N").Substring(0, 8) + "_" + Path.GetFileName(file));
+                            await Task.Run(() => StagedUsartCapture.ExportCopy(file, copy));
+                            if (first == null) first = copy;
+                        }
+                    }
+                    catch (Exception ex) { if (!closing) ShowError(ex); }
+                    finally { if (!closing && !IsDisposed) ReloadStagedCaptures(first); }
+                };
+            }
             stagedCaptures.DoubleClick += delegate { PreviewStagedCapture(stagedCaptures.SelectedItem as CaptureItem); };
             Point dragStart = Point.Empty;
             CaptureItem dragItem = null;
@@ -106,6 +132,7 @@ namespace MotorHost.Usart
                     .Concat(Directory.EnumerateFiles(StagingDirectory, "录波_*.*")
                         .Where(path => (StagedUsartCapture.IsBinary(path) || Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase)) &&
                             StagedUsartCapture.IsCompleteRecording(path)))
+                    .Concat(Directory.EnumerateFiles(StagingDirectory, "导入_*.*").Where(StagedUsartCapture.IsSupported))
                     .OrderByDescending(File.GetCreationTimeUtc).ToArray();
                 stagedCaptures.BeginUpdate();
                 try
@@ -187,10 +214,11 @@ namespace MotorHost.Usart
         async Task ExportStagedCapture(CaptureItem item)
         {
             if (item == null) return;
-            if (!StagedUsartCapture.IsBinary(item.FilePath)) { await SaveCsvCapture(item.FilePath, false); return; }
+            bool mat = Path.GetExtension(item.FilePath).Equals(".mat", StringComparison.OrdinalIgnoreCase);
+            if (!mat && !StagedUsartCapture.IsBinary(item.FilePath)) { await SaveCsvCapture(item.FilePath, false); return; }
             using (var dialog = new SaveFileDialog {
-                FileName = Path.GetFileName(item.FilePath), DefaultExt = "bin",
-                Filter = "原始录波|*.bin", OverwritePrompt = false
+                FileName = Path.GetFileName(item.FilePath), DefaultExt = mat ? "mat" : "bin",
+                Filter = mat ? "MATLAB 数据|*.mat" : "原始录波|*.bin", OverwritePrompt = false
             })
             {
                 if (dialog.ShowDialog(FindForm()) != DialogResult.OK) return;
@@ -236,7 +264,7 @@ namespace MotorHost.Usart
             if (stagedPreview != null) stagedPreview.Close();
             var previewReceiver = new Receiver();
             var scope = new CurveView(previewReceiver);
-            var form = new Form { Text = "暂存预览 · " + item, Tag = item.FilePath, Size = new Size(1040, 650), StartPosition = FormStartPosition.CenterParent,
+            var form = new Form { Text = "文件回放 · " + item, Tag = item.FilePath, Size = new Size(1040, 650), StartPosition = FormStartPosition.CenterParent,
                 Font = Font, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96), ShowInTaskbar = false };
             var note = new Label { Text = "正在读取暂存文件…", Dock = DockStyle.Bottom, Height = 28,
                 TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 0, 0), AutoEllipsis = true };
@@ -260,7 +288,7 @@ namespace MotorHost.Usart
                 plot.Chart.FollowTime = false;
                 plot.Chart.FitValues = true;
                 scope.RefreshData(true);
-                note.Text = stats.Cached.ToString("N0") + " 组 · 可拖入其他通道" +
+                note.Text = stats.Cached.ToString("N0") + " 帧 · 可拖入其他通道" +
                     (stats.Evicted > 0 ? " · 当前显示录波末尾，完整文件可另存" : "");
             };
             form.FormClosed += delegate {
@@ -270,7 +298,7 @@ namespace MotorHost.Usart
             };
             try
             {
-                previewReceiver.StartCapturePreview(item.FilePath, StagedUsartCapture.NominalRate(item.FilePath), (int)cacheSeconds.Value);
+                previewReceiver.StartCapturePreview(item.FilePath, StagedUsartCapture.NominalRate(item.FilePath, (double)sampleRate.Value), (int)cacheSeconds.Value);
                 form.Show(FindForm());
                 stagedPreview = form;
                 refresh.Start();

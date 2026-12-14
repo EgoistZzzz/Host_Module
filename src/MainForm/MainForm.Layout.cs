@@ -75,7 +75,7 @@ namespace MotorHost
             public Rectangle CaptionBounds
             {
                 get { return new Rectangle(Padding.Left + 1, Padding.Top + 1,
-                    Math.Max(0, ClientSize.Width - Padding.Horizontal - 18),
+                    Math.Max(0, ClientSize.Width - Padding.Horizontal - DisplayLayout.Pixels(18, DisplayLayout.DpiFor(this))),
                     Math.Max(0, ClientSize.Height - Padding.Vertical - 2)); }
             }
             public override Size GetPreferredSize(Size proposedSize)
@@ -97,9 +97,7 @@ namespace MotorHost
                 using (var path = UiTheme.RoundedPath(bounds, UiTheme.RadiusInput))
                 using (var pen = new Pen(border, 1f))
                     g.DrawPath(pen, path);
-                int arrowX = Width - 15, arrowY = Height / 2;
-                using (var arrow = new SolidBrush(Enabled ? UiTheme.InkSecondary : UiTheme.Muted))
-                    g.FillPolygon(arrow, new[] { new Point(arrowX - 3, arrowY - 1), new Point(arrowX + 3, arrowY - 1), new Point(arrowX, arrowY + 2) });
+                UiNumericStyle.DrawArrow(g, this, Width - 1 - DisplayLayout.Pixels(22, DisplayLayout.DpiFor(this)) / 2, Height / 2, false);
                 TextRenderer.DrawText(g, Text, Font, CaptionBounds,
                     Enabled ? UiTheme.Ink : UiTheme.Muted,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
@@ -244,6 +242,18 @@ namespace MotorHost
             int dpi = DisplayLayout.DpiFor(box);
             int rowHeight = Math.Max(DisplayLayout.Pixels(28, dpi), box.Font.Height + DisplayLayout.Pixels(12, dpi));
             int h = DisplayLayout.Pixels(3, dpi), v = DisplayLayout.Pixels(2, dpi);
+            var labels = new string[box.Items.Count];
+            var devices = box is SerialPortChoice ? SerialPortChoice.DeviceNames() : null;
+            for (int i = 0; i < labels.Length; i++)
+            {
+                labels[i] = box.GetItemText(box.Items[i]);
+                string name;
+                if (devices == null || !devices.TryGetValue(labels[i], out name)) continue;
+                labels[i] = SerialPortChoice.Label(labels[i], name);
+                width = Math.Max(width, TextRenderer.MeasureText(labels[i], box.Font, Size.Empty,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width + 10 * h);
+            }
+            if (devices != null) width = Math.Min(width, Screen.FromControl(box.Parent ?? box).WorkingArea.Width);
             var menu = new ContextMenuStrip { Font = box.Font, AutoSize = false,
                 Size = new Size(width, rowHeight * box.Items.Count + v * 2),
                 Padding = new Padding(h, v, h, v), ShowImageMargin = false, ShowCheckMargin = false,
@@ -251,7 +261,7 @@ namespace MotorHost
             for (int i = 0; i < box.Items.Count; i++)
             {
                 int index = i;
-                var item = new ToolStripMenuItem(box.GetItemText(box.Items[i]))
+                var item = new ToolStripMenuItem(labels[i])
                 {
                     Checked = i == box.SelectedIndex,
                     AutoSize = false, Size = new Size(Math.Max(1, width - h * 2), rowHeight),
@@ -456,11 +466,12 @@ namespace MotorHost
             try {
                 float scale = LayoutDpi / 96f;
                 Func<int, Size> measure = delegate(int available) {
+                    int contentWidth = Math.Max(100, available - (tabs.Width - tabs.DisplayRectangle.Width) - card.Padding.Horizontal - grid.Margin.Horizontal);
+                    if (grid == meterGrid) FitMeterStatus(contentWidth);
                     float rows = 0;
                     if (grid == motionGrid) {
                         for (int row = 0; row < motionGrid.RowCount - 1; row++) rows += MotionRowHeight(row);
                     } else foreach (RowStyle row in grid.RowStyles) if (row.SizeType == SizeType.Absolute) rows += row.Height;
-                    int contentWidth = Math.Max(100, available - (tabs.Width - tabs.DisplayRectangle.Width) - card.Padding.Horizontal - grid.Margin.Horizontal);
                     int extra = tabs.SelectedIndex == 0 ? TextRenderer.MeasureText(inputHint.Text, inputHint.Font,
                         new Size(contentWidth - inputHint.Padding.Horizontal, int.MaxValue),
                         TextFormatFlags.WordBreak | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Height +
@@ -559,6 +570,7 @@ namespace MotorHost
             hub.Controls.Add(usartBadge, 1, 1);
             help.SetToolTip(usart.ConnectionDot, "USART：灰色未连接，橙色正在连接，绿色接收源运行中，红色连接或接收失败。");
             hub.Controls.Add(usart.ConnectionBar, 2, 1);
+            usart.SetSamplingHelp(help);
             root.Controls.Add(hub, 0, 0);
             usart.ConnectionBar.RowsMeasured += delegate(int height) { usartConnectionHeight = height; MeasureConnectionRows(); };
             var strip = new ConnectionStrip { Name = "CanConnectionBar", Dock = DockStyle.Fill,
@@ -583,7 +595,12 @@ namespace MotorHost
             ports.Width = 112;
             var portChoice = ConnectionStrip.FlowChoice(ports);
             serial.Controls.Add(portChoice); strip.Controls.Add(serial);
-            refresh.Text = "刷新"; UiButton.ToolbarSize(refresh); refresh.Click += delegate { RefreshPorts(); }; serial.Controls.Add(refresh);
+            refresh.Text = "查找"; UiButton.ToolbarSize(refresh);
+            refresh.Click += delegate {
+                RefreshPorts();
+                SerialDiscovery.Show(this, ports, CanConnectionSettings.SerialRates[canSerial.SelectedIndex],
+                    ProbeKind.Can, p => usart.UsesSerialPort(p) || MeterUsesPort(p));
+            }; serial.Controls.Add(refresh);
             jointId.Minimum = 1; jointId.Maximum = 255; jointId.Value = 1;
             var detail = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 WrapContents = false, Margin = Padding.Empty };

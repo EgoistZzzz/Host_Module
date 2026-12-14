@@ -9,7 +9,7 @@ namespace MotorHost
 {
     public sealed partial class MainForm
     {
-        async Task VerifyWaveAndMeterUi(string output)
+        internal async Task VerifyWaveAndMeterUi(string output)
         {
             tabs.SelectedIndex = 0;
             SelectMenuItem(modes, (int)MotionMode.Speed);
@@ -27,13 +27,39 @@ namespace MotorHost
             var size = ClientSize;
             ClientSize = new Size(1100, 720);
             tabs.SelectedIndex = 3;
-            meterTransport.SelectedIndex = 1;
             await Task.Delay(100);
-            ModuleCheck(meterPeer.Visible && meterListenAddress.Visible && !meterPort.Parent.Visible && meterConnect.Enabled,
-                "仪表网口设置布局异常");
-            SaveScreenshot(Path.Combine(output, "torque-meter-tcp-settings.png"));
-            meterTransport.SelectedIndex = 0;
-            ModuleCheck(meterPort.Parent.Visible && meterBaud.Visible && !meterPeer.Visible, "仪表串口设置布局异常");
+            var originalMeter = new SessionSettings();
+            SaveMeterSettings(originalMeter);
+            ModuleCheck(meterPort.Parent.Visible && meterBaud.Visible, "仪表串口设置布局异常");
+            var editor = ScopeControl<TextBox>(this, "MeterFrequencyEditor");
+            editor.Text = "17";
+            PressEnterForSmoke(editor);
+            ModuleCheck(serialRate.Hz == 17 && meterFrequency.Text == "17 Hz",
+                "回车未应用串口频率");
+            var savedMeter = new SessionSettings();
+            SaveMeterSettings(savedMeter);
+            meterFrequency.Text = "最快"; meterApply.PerformClick();
+            ModuleCheck(serialRate.Hz == 0, "未切换至最快模式");
+            LoadMeterSettings(savedMeter);
+            ModuleCheck(serialRate.Hz == 17 && meterFrequency.Text == "17 Hz",
+                "目标频率恢复异常");
+            ModuleCheck(meterFind.Height == meterPort.Parent.Height && meterApply.Height == meterFrequency.Parent.Height &&
+                meterBaud.Parent.Height == meterPort.Parent.Height && meterConnect.Height >= meterFind.Height,
+                "扭矩仪按钮和输入框未对齐");
+            SaveScreenshot(Path.Combine(output, "torque-meter-serial-settings.png"));
+            int normalHeight = meterStatus.Height;
+            SetMeterStatus("连接失败：由于线程退出或应用程序请求，已中止 I/O 操作。请检查连接后重试。", error: true);
+            await Task.Delay(60);
+            ModuleCheck(!meterMeasured.Visible && !meterStatus.AutoEllipsis &&
+                meterStatus.Width >= meterStatus.Parent.DisplayRectangle.Width - 2 &&
+                meterStatus.Height >= meterStatus.GetPreferredSize(new Size(meterStatus.Width, 0)).Height,
+                "扭矩仪连接错误未完整显示");
+            SaveScreenshot(Path.Combine(output, "torque-meter-error.png"));
+            UpdateMeterState(MeterState.Receiving);
+            await Task.Delay(60);
+            ModuleCheck(meterMeasured.Visible && meterStatus.Height == normalHeight, "恢复接收后状态栏尺寸不正确");
+            SetMeterStatus("未连接");
+            LoadMeterSettings(originalMeter);
             var view = usart.Curves;
             view.AddPage("仪表自检");
             var plot = ScopeControl<Button>(this, "ShowMeterCurves");
@@ -63,7 +89,7 @@ namespace MotorHost
                 "1100 像素宽度下功率曲线未完整显示");
             SaveScreenshot(Path.Combine(output, "torque-meter-curves.png"));
             File.WriteAllText(Path.Combine(output, "wave-meter-ui-smoke.txt"),
-                "PASS: xSight waveform choices, first-point preview, serial/TCP meter fields, three scope lanes and frozen meter samples.");
+                "PASS: xSight waveform choices, first-point preview, serial meter fields, three scope lanes and frozen meter samples.");
             ClientSize = size;
         }
     }

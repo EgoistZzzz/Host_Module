@@ -14,9 +14,9 @@ namespace MotorHost.Usart
     {
         public readonly Receiver Receiver = new Receiver();
         public readonly CurveView Curves;
-        readonly ComboBox source = new ComboBox(), ports = new ComboBox(), baud = new ComboBox();
+        readonly ComboBox source = new ComboBox(), ports = new SerialPortChoice(), baud = new ComboBox();
         readonly ComboBox logicRate = new ComboBox();
-        enum InputSource { Serial, LogicUsb, LogicFile, Replay, Demo }
+        enum InputSource { Serial, LogicUsb, Demo }
         InputSource SourceKind { get { return (InputSource)source.SelectedIndex; } }
         readonly FlowLayoutPanel serialOptions = new FlowLayoutPanel { AutoSize = false, Size = new Size(206, 34), WrapContents = false, Margin = Padding.Empty };
         readonly FlowLayoutPanel commonOptions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
@@ -26,7 +26,7 @@ namespace MotorHost.Usart
             return new Rectangle(baudField.Left + field.Left, baudField.Top + field.Top, field.Width, field.Height);
         } }
         internal Rectangle CanIdInputBounds { get {
-            if ((SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile) && !connectionSettingsCollapsed) {
+            if ((SourceKind == InputSource.LogicUsb) && !connectionSettingsCollapsed) {
                 var field = sampleRate.Parent;
                 return new Rectangle(sampleRateField.Left + field.Left - serialOptions.Width,
                     sampleRateField.Top + field.Top, field.Width, field.Height);
@@ -41,9 +41,8 @@ namespace MotorHost.Usart
         readonly FlowLayoutPanel logicOptions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0), Padding = new Padding(0) };
         readonly Label modeNote = new Label { AutoSize = true, MaximumSize = new Size(232, 0), ForeColor = Color.FromArgb(100, 115, 135), Margin = new Padding(0, 16, 0, 0) };
         readonly NumericUpDown sampleRate = new NumericUpDown { Minimum = 1, Maximum = 1000000, Value = (decimal)WireProtocol.DefaultSampleRate, Width = 92, ThousandsSeparator = true };
-        readonly Button connect = new MotorHost.UiButton { Text = "连接", Name = "UsartConnect" }, record = new MotorHost.UiButton { Name = "UsartRecord", Text = "开始录波" }, refresh = new MotorHost.UiButton { Text = "刷新" };
+        readonly Button connect = new MotorHost.UiButton { Text = "连接", Name = "UsartConnect" }, record = new MotorHost.UiButton { Name = "UsartRecord", Text = "开始录波" }, refresh = new MotorHost.UiButton { Text = "查找" };
         internal ConnectionStrip ConnectionBar { get; private set; }
-        readonly Label captureClock = new Label { AutoSize = true, Margin = new Padding(8, 8, 0, 0) };
         readonly Label status = new Label(), recordStatus = new Label();
         readonly TextBox logs = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill };
         readonly TextBox rawBytes = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill };
@@ -75,21 +74,30 @@ namespace MotorHost.Usart
             var top = new ConnectionStrip { Name = "UsartConnectionBar",
                 Dock = DockStyle.Fill, WrapContents = true, Padding = Padding.Empty, Margin = Padding.Empty, BackColor = Color.White };
             ConnectionBar = top;
-            SetupChoice(source, 160, new object[] { "真实串口", "DSLogic 实时 USB", "DSLogic 文件 DSL", "原始 BIN 回放", "模拟演示" }); source.Name = "DataSource"; top.Controls.Add(ConnectionStrip.FlowChoice(source));
+            SetupChoice(source, 160, new object[] { "实际串口", "DSLogic", "模拟演示" }); source.Name = "DataSource"; top.Controls.Add(ConnectionStrip.FlowChoice(source));
             ports.Name = "UsartPort"; baud.Name = "UsartBaud"; sampleRate.Name = "UsartSampleRate"; logicChannel.Name = "UsartLogicChannel";
             ports.Width = 112; ports.DropDownStyle = ComboBoxStyle.DropDown;
             var portField = MotorHost.MainForm.EditableChoice(ports); ConnectionStrip.SizeField(portField, 112); serialOptions.Controls.Add(portField); top.Controls.Add(serialOptions);
-            CurveView.AddButton(serialOptions, refresh); refresh.Click += delegate { RefreshPorts(); };
+            CurveView.AddButton(serialOptions, refresh); refresh.Click += delegate {
+                try {
+                    RefreshPorts();
+                    int speed;
+                    if (!int.TryParse(baud.Text, out speed) || speed < 1200 || speed > WireProtocol.MaximumBaudRate)
+                        throw new ArgumentException("请先填写有效波特率。");
+                    SerialDiscovery.Show(this, ports, speed, ProbeKind.Usart, p => ValidateSerialPort != null && ValidateSerialPort(p) != null);
+                } catch (Exception ex) { ShowError(ex); }
+            };
             top.Controls.Add(commonOptions);
             SetupChoice(baud, 124, new object[] { "115200", "460800", "700000", "921600", "1000000", "1152000", "1200000", "2000000", "2500000", "3000000", "4000000", "6000000", "8000000", "10000000", "12000000", "15000000" }); baud.DropDownStyle = ComboBoxStyle.DropDown; baud.Text = WireProtocol.DefaultBaudRate.ToString(CultureInfo.InvariantCulture); baudField = AddField(commonOptions, "波特率", baud);
-            sampleRate.Width = 124; sampleRateField = AddField(commonOptions, "采样组/s", sampleRate);
+            sampleRate.AccessibleName = "采样率 (Hz)";
+            sampleRate.Width = 124; sampleRateField = AddField(commonOptions, sampleRate.AccessibleName, sampleRate);
             logicChannelLabel.Text = "通道"; AlignConnectionLabel(logicChannelLabel, Font); logicChannelLabel.Margin = new Padding(2, 0, 2, 0); logicOptions.Controls.Add(logicChannelLabel);
             logicChannel.AccessibleName = "DSLogic 逻辑通道 D0～D15";
             logicChannel.Width = 64; logicChannelField = MotorHost.MainForm.NumberField(logicChannel); ConnectionStrip.SizeField(logicChannelField, 64); logicChannelField.Margin = new Padding(2, 2, 2, 2); logicOptions.Controls.Add(logicChannelField);
-            logicRateLabel.Text = "采样率 (MS/s)"; AlignConnectionLabel(logicRateLabel, Font); logicRateLabel.Margin = new Padding(2, 0, 2, 0); logicOptions.Controls.Add(logicRateLabel);
+            logicRateLabel.Text = "逻辑采样率 (MS/s)"; AlignConnectionLabel(logicRateLabel, Font); logicRateLabel.Margin = new Padding(2, 0, 2, 0); logicOptions.Controls.Add(logicRateLabel);
             logicInvert.Margin = new Padding(3, 7, 2, 0);
             SetupChoice(logicRate, 72, new object[] { "100", "250", "500" }); logicRate.Name = "LogicSampleRate"; logicRate.AccessibleName = "DSLogic 逻辑采样率 MS/s";
-            var rateField = ConnectionStrip.FlowChoice(logicRate); rateField.Margin = new Padding(2, 2, 2, 2); logicOptions.Controls.Add(rateField); logicOptions.Controls.Add(logicInvert); logicOptions.Controls.Add(captureClock); top.Controls.Add(logicOptions);
+            var rateField = ConnectionStrip.FlowChoice(logicRate); rateField.Margin = new Padding(2, 2, 2, 2); logicOptions.Controls.Add(rateField); logicOptions.Controls.Add(logicInvert); top.Controls.Add(logicOptions);
             source.SelectedIndexChanged += delegate { TickUi(); };
             CurveView.AddButton(top, connect); connect.BackColor = MotorHost.UiTheme.Accent; connect.ForeColor = Color.White;
             connect.Click += async delegate {
@@ -119,7 +127,15 @@ namespace MotorHost.Usart
             cacheSeconds.ValueChanged += delegate { lastStats = -1; TickUi(); };
             InitializeConnectionLayout();
             timer.Tick += delegate { TickUi(); }; timer.Start(); RefreshPorts();
-            VisibleChanged += delegate { if (Visible) { lastStats = -1; TickUi(); } }; Log("JustFloat 就绪。选择真实串口或模拟演示，再点击连接接收。仅接收，不发送电机指令。"); TickUi();
+            VisibleChanged += delegate { if (Visible) { lastStats = -1; TickUi(); } }; Log("JustFloat 就绪。选择实际串口、DSLogic 或模拟演示，再点击连接接收。仅接收，不发送电机指令。"); TickUi();
+        }
+        internal void SetSamplingHelp(ToolTip help)
+        {
+            const string hint = "按固件每秒发送的完整数据帧数填写。20,000 Hz 表示每帧间隔 50 μs。\n用于波形时间轴和录波时间，不改变固件发送速度。";
+            help.SetToolTip(sampleRateField.Controls[0], hint);
+            foreach (Control field in sampleRate.Parent.Controls)
+                if (field is TextBox) { field.AccessibleName = sampleRate.AccessibleName; help.SetToolTip(field, hint); }
+            help.SetToolTip(logicRateLabel, "DSLogic 每秒采集的电平点数，1 MS/s = 每秒 100 万点。");
         }
         static Control AddField(Control bar, string label, Control input)
         {
@@ -162,13 +178,14 @@ namespace MotorHost.Usart
         }
         void UpdateTableColumns(ReceiverStats stats)
         {
-            tableNote.Text = "JustFloat · " + stats.Rate.ToString("0", CultureInfo.InvariantCulture) + " 组/s · " +
-                (stats.Samples == 0 ? "尚无有效帧" : "已收到 " + stats.Samples.ToString("N0") + " 组") + " · Ctrl+C 复制";
+            double rate = stats.Samples == 0 && !stats.Running ? (double)sampleRate.Value : stats.Rate;
+            tableNote.Text = "JustFloat · 设定采样率 " + rate.ToString("N0", CultureInfo.InvariantCulture) + " Hz · " +
+                (stats.Samples == 0 ? "尚无有效帧" : "已接收 " + stats.Samples.ToString("N0") + " 帧") + " · Ctrl+C 复制";
             int channels = stats.Channels;
             if (freezeTable.Checked && rows.Length > 0) channels = rows[rows.Length - 1].Channels;
             if (tableChannels == channels) return;
             tableChannels = channels; table.RowCount = 0; table.Columns.Clear();
-            var names = new System.Collections.Generic.List<string>(new string[] { "数据段", "采样序号", "时间(s)" });
+            var names = new System.Collections.Generic.List<string>(new string[] { "数据段", "采样序号", "时间 (s)" });
             names.AddRange(FrameLayout.Columns(channels)); names.Add("数值状态");
             foreach (string name in names) {
                 int index = table.Columns.Add(name, name); var column = table.Columns[index];
@@ -177,19 +194,20 @@ namespace MotorHost.Usart
 
         }
         void RefreshPorts()
-        { string selected = ports.Text; ports.Items.Clear(); string[] list = SerialPort.GetPortNames(); Array.Sort(list, StringComparer.OrdinalIgnoreCase); ports.Items.AddRange(list); ports.Text = selected.Length > 0 ? selected : list.Length > 0 ? list[0] : ""; }
+        {
+            string selected = ports.Text;
+            string[] list = SerialPort.GetPortNames(); Array.Sort(list, StringComparer.OrdinalIgnoreCase);
+            ports.Items.Clear(); ports.Items.AddRange(list);
+            ports.Text = selected;
+        }
         void ConnectSelected()
         {
             if (busy || closing) return;
             try
             {
-                if (SourceKind == InputSource.Replay) { Replay(); return; }
                 int speed; if (!int.TryParse(baud.Text, out speed) || speed < 1200 || speed > WireProtocol.MaximumBaudRate) throw new ArgumentException("请填写 1200..15000000 的波特率，并与板端一致。");
-                if (SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile) {
+                if (SourceKind == InputSource.LogicUsb) {
                     var settings = new DslogicSettings { Baud = speed, Channel = (int)logicChannel.Value, SampleRate = long.Parse(logicRate.Text, CultureInfo.InvariantCulture) * 1000000, Invert = logicInvert.Checked, BaudCorrection = SelectedBaudSettings.Copy() };
-                    if (SourceKind == InputSource.LogicFile) using (var dlg = new OpenFileDialog { Filter = "DSView 逻辑采集|*.dsl" }) {
-                        if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return; settings.CaptureFile = dlg.FileName;
-                    }
                     Receiver.StartDslogic(settings, (double)sampleRate.Value, timeSettings, (int)cacheSeconds.Value);
                 }
                 else {
@@ -206,20 +224,18 @@ namespace MotorHost.Usart
         public void StartDemo() { source.SelectedIndex = (int)InputSource.Demo; ConnectSelected(); }
         public void StartDslogicFileTest(string file) {
             // 此入口仅用于仓库中的历史 10M 合成 DSL 冒烟样例；正常连接使用界面选择的 12M。
-            source.SelectedIndex = (int)InputSource.LogicFile; baud.Text = "10000000"; logicChannel.Value = 0; logicRate.SelectedIndex = 0;
+            source.SelectedIndex = (int)InputSource.LogicUsb; baud.Text = "10000000"; logicChannel.Value = 0; logicRate.SelectedIndex = 0;
             Receiver.StartDslogic(new DslogicSettings { CaptureFile = file, Baud = 10000000, Channel = 0 }, 20000, cacheSeconds: (int)cacheSeconds.Value); ResetSourceDisplay(); TickUi();
         }
         public void StartReplayFile(string path, TimerTimeSettings timer = null)
         {
             Receiver.Start("", WireProtocol.DefaultBaudRate, (double)sampleRate.Value, false, path, timer, (int)cacheSeconds.Value);
-            source.SelectedIndex = (int)InputSource.Replay;
             ResetSourceDisplay(); TickUi();
         }
-        public bool HasDslogicModes { get { return source.Items.Contains("DSLogic 实时 USB") && source.Items.Contains("DSLogic 文件 DSL"); } }
+        public bool HasDslogicModes { get { return source.Items.Count == 3 && source.Items.Contains("DSLogic") && source.Items.Contains("实际串口"); } }
         public bool DslogicControlsInOrder { get {
             if (!(logicOptions.Visible || connectionSettingsCollapsed) || !logicOptions.ClientRectangle.Contains(logicChannelField.Bounds)) return false;
             if (logicChannelLabel.Right > logicChannelField.Left) return false;
-            if (SourceKind == InputSource.LogicFile) return (captureClock.Visible || connectionSettingsCollapsed) && logicInvert.Right <= captureClock.Left;
             return logicChannelField.Right <= logicRateLabel.Left && logicRateLabel.Right <= logicRate.Parent.Left &&
                    logicRate.Parent.Right <= logicInvert.Left;
         } }
@@ -254,14 +270,6 @@ namespace MotorHost.Usart
             catch (Exception ex) { ShowError(ex); }
             finally { busy = false; TickUi(); }
         }
-        void Replay()
-        {
-            if (Receiver.Stats().Running || busy) { MessageBox.Show(FindForm(), "请先断开当前数据源。"); return; }
-            using (var dlg = new OpenFileDialog { Filter = "原始二进制记录|*.bin|所有文件|*.*" })
-                if (dlg.ShowDialog(FindForm()) == DialogResult.OK) try {
-                    var timing = SelectRecordingTime(dlg.FileName); if (timing != null) StartReplayFile(dlg.FileName, timing);
-                } catch (Exception ex) { ShowError(ex); }
-        }
         async Task ConvertRecording()
         {
             string input, output; double rate = (double)sampleRate.Value; TimerTimeSettings timing;
@@ -275,7 +283,7 @@ namespace MotorHost.Usart
             try { timing = SelectRecordingTime(input); if (timing == null) return; } catch (Exception ex) { ShowError(ex); return; }
             using (var dlg = new SaveFileDialog { Filter = "CSV 数据|*.csv", FileName = Path.GetFileNameWithoutExtension(input) + ".csv" }) { if (dlg.ShowDialog(this) != DialogResult.OK) return; output = dlg.FileName; }
             // CreateNew protects existing evidence; choose a new output name.
-            try { var parsed = await Task.Run(delegate { return CsvData.ConvertBin(input, output, rate, timing); }); Log("BIN 转换完成：" + parsed.Samples + " 组，无效或不完整帧 " + parsed.InvalidPayloads + "，名义 " + rate + " 组/s，TIMER 校正" + (timing.Enabled ? "开启。" : "关闭。")); }
+            try { var parsed = await Task.Run(delegate { return CsvData.ConvertBin(input, output, rate, timing); }); Log("BIN 转换完成：" + parsed.Samples + " 帧，无效或不完整帧 " + parsed.InvalidPayloads + "，设定采样率 " + rate.ToString("N0") + " Hz，TIMER 校正" + (timing.Enabled ? "开启。" : "关闭。")); }
             catch (Exception ex) { ShowError(ex); }
         }
         public void SaveVerificationReport(string path)
@@ -294,14 +302,13 @@ namespace MotorHost.Usart
             bool locked = s.Running || busy;
             UpdateBaudSettingsNote();
             if (previousSourceSelection != source.SelectedIndex) {
-                if (SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile) baud.Text = WireProtocol.DefaultBaudRate.ToString(CultureInfo.InvariantCulture);
+                if (SourceKind == InputSource.LogicUsb) baud.Text = WireProtocol.DefaultBaudRate.ToString(CultureInfo.InvariantCulture);
                 previousSourceSelection = source.SelectedIndex;
             }
             source.Enabled = baud.Enabled = sampleRate.Enabled = cacheSeconds.Enabled = !locked;
             connect.Enabled = !busy && !closing;
             connect.Text = busy ? "处理中…" : s.Running ? "断开连接" : "连接";
-            bool logic = SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile;
-            baudField.Visible = SourceKind != InputSource.Replay;
+            bool logic = SourceKind == InputSource.LogicUsb;
             serialOptions.Visible = !logic;
             ports.Parent.Visible = refresh.Visible = true;
             ports.Enabled = refresh.Enabled = !locked && SourceKind == InputSource.Serial;
@@ -309,14 +316,11 @@ namespace MotorHost.Usart
             logicChannel.Enabled = logicInvert.Enabled = !locked;
             logicRate.Enabled = !locked && SourceKind == InputSource.LogicUsb;
             logicRate.Parent.Visible = logicRateLabel.Visible = SourceKind == InputSource.LogicUsb;
-            captureClock.Visible = SourceKind == InputSource.LogicFile;
-            captureClock.Text = s.LogicInput && s.LogicSampleRate > 0 && SourceKind == InputSource.LogicFile
-                ? "文件 " + (s.LogicSampleRate / 1000000.0).ToString("0.###") + " MS/s" : "采样率取自文件";
             UpdateConnectionLayout();
             modeNote.Text = (logic
                 ? "DSLogic D0..D15 接板端 TX，共地。\n采集时关闭占用设备的 DSView。\n门限 " + DslogicSettings.ThresholdText + "，UART 8N1。\n\n"
                 : "板端 TX 接串口 RX，共地。\nUART 8N1，无校验、无流控。\n连接前关闭占用 COM 的软件。\n\n") +
-                "按 JustFloat 帧尾和数据长度识别 CH 数量。\n通道顺序对应固件数组下标。\n缓存上限按组率和通道数估算。\n录波保存有效采样组为 CSV。\n录波开关在通道曲线工具栏。";
+                "按 JustFloat 帧长识别通道数。\n通道顺序对应固件数组下标。\n采样率决定时间轴和缓存时长。\n录波开关在通道曲线工具栏。";
             record.Enabled = s.Running && !busy; record.Text = s.Recording ? "结束录波" : "开始录波";
             bool opening = s.State == "正在连接…" || s.State == "DSLogic USB 连接中";
             ConnectionDot.DotColor = s.Error != null ? MotorHost.UiTheme.Danger : !s.Running ? MotorHost.UiTheme.Muted
@@ -334,7 +338,7 @@ namespace MotorHost.Usart
             if (tabs.SelectedIndex == 1) UpdateTableColumns(s);
             if (tabs.SelectedIndex == 3) {
                 string text = s.Diagnosis + "\r\n" + s.ProtocolFailure + "\r\n诊断日志：" + s.DiagnosticPath +
-                    "\r\n会话平均：" + (s.AverageBytesPerSecond / 1000).ToString("F1") + " kB/s、" + s.AverageSamplesPerSecond.ToString("F0") + " 组/s" +
+                    "\r\n设定采样率 " + s.Rate.ToString("N0") + " Hz，平均接收频率 " + s.AverageSamplesPerSecond.ToString("N0") + " Hz，平均接收速度 " + (s.AverageBytesPerSecond / 1000).ToString("F1") + " kB/s" +
                     "\r\n按当前编码估算 " + (s.ExpectedBytesPerSecond / 1000).ToString("F1") + " kB/s，线路占用 " + (s.LogicInput ? s.DecodeLineUsagePercent : s.LineUsagePercent).ToString("F1") + "%" +
                     "\r\n" + (s.DiagnosticError == null ? "下方为最近 512 字节 HEX / ASCII。" : s.DiagnosticError);
                 if (s.LogicInput) text += "\r\nDSLogic " + s.LogicSampleRate / 1000000 + " MS/s，D" + s.LogicChannel +
@@ -347,9 +351,10 @@ namespace MotorHost.Usart
             recordStatus.ForeColor = s.RecordDropped > 0 || s.RecordingError != null ? Color.Firebrick : Color.FromArgb(90, 110, 130);
             double elapsed = Math.Max(.001, now - previousTime), kb = (s.Bytes - previousBytes) / elapsed / 1000, hz = (s.Samples - previousSamples) / elapsed;
             previousTime = now; previousBytes = s.Bytes; previousSamples = s.Samples;
-            string age = double.IsInfinity(s.LastValidAge) ? "尚无有效帧" : "最后有效帧距今 " + s.LastValidAge.ToString("F2") + " s 前";
+            string age = double.IsInfinity(s.LastValidAge) ? "尚无有效帧" : "距上次有效帧 " + s.LastValidAge.ToString("F2") + " s";
             status.Text = s.Bytes > 0 && s.Blocks == 0 ? s.Diagnosis + "  |  " + kb.ToString("F1") + " kB/s  |  请查看“原始接收 / 诊断”" :
-                s.State + "  |  " + kb.ToString("F1") + " kB/s · " + hz.ToString("F0") + " 组/s  |  " + age + "  |  无效帧 " + s.InvalidPayloads + (s.Recording ? "  |  ● 录波中" : "") + " · 只接收";
+                s.State + "  |  实收 " + Math.Max(0, hz).ToString("N0") + " Hz · " + Math.Max(0, kb).ToString("F1") + " kB/s  |  " + age + "  |  无效帧 " + s.InvalidPayloads + (s.Recording ? "  |  ● 录波中" : "") + " · 只接收";
+            status.AccessibleDescription = status.Text;
             if (tabs.SelectedIndex == 1 && !freezeTable.Checked)
             {
                 rows = Receiver.Recent(512);

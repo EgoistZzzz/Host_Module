@@ -23,7 +23,7 @@ namespace MotorHost
                 foreach (int kind in new[] { 0, 1, 2 }) {
                     SelectMenuItem(source, kind); await Task.Delay(110); CheckUsartLayout();
                     CheckChoiceCaptionLayoutForSmoke(this);
-                    if (kind == 1 || kind == 2) ModuleCheck(usart.DslogicControlsInOrder, "DSLogic 控件顺序错误");
+                    if (kind == 1) ModuleCheck(usart.DslogicControlsInOrder, "DSLogic 控件顺序错误");
                     SaveScreenshot(Path.Combine(output, "connection-" + kind + "-" + width + ".png"));
                 }
             }

@@ -12,7 +12,7 @@ namespace MotorHost.Usart
         void UpdateTimeSettingsNote()
         {
             timeSettingsNote.Text = timeSettings.Enabled ? "接收：CH" + timeSettings.Channel + " · " +
-                (timeSettings.ClockHz / 1000000).ToString("0.###", CultureInfo.InvariantCulture) + " MHz · " + (timeSettings.CountDown ? "下数" : "上数") : "名义时间";
+                (timeSettings.ClockHz / 1000000).ToString("0.###", CultureInfo.InvariantCulture) + " MHz · " + (timeSettings.CountDown ? "下数" : "上数") : "按设定采样率计时";
         }
         internal Form CreateTimeAxisDialog(TimerTimeSettings initial, bool readOnly, Action<TimerTimeSettings> accept)
         {
@@ -37,7 +37,7 @@ namespace MotorHost.Usart
                 Control field = inputs[i] is NumericUpDown ? MotorHost.MainForm.NumberField((NumericUpDown)inputs[i]) : MotorHost.MainForm.EditableChoice((ComboBox)inputs[i]);
                 field.Dock = DockStyle.Fill; field.Margin = new Padding(3); layout.Controls.Add(field, 1, i + 1);
             }
-            var note = new Label { Text = "仅当发送数据包含 TIMER CNT 时启用。请选择实际通道、计数时钟和方向。\n异常计数回退名义时间，原始数据不变。\n未发送方向位，不能跨上下数段还原时间，也不能实现 CAN 硬件同步。" +
+            var note = new Label { Text = "仅当发送数据包含 TIMER CNT 时启用。请选择实际通道、计数时钟和方向。\n计数异常时按设定采样率计时，原始数据不变。\n未发送方向位，不能跨上下数段还原时间，也不能实现 CAN 硬件同步。" +
                 (readOnly ? "\n请断开接收后修改。" : ""), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Color.FromArgb(80, 102, 126) };
             layout.Controls.Add(note, 0, 5); layout.SetColumnSpan(note, 2);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };

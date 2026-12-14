@@ -172,12 +172,11 @@ public static class DslogicTests
             var decoder = new LogicUartDecoder(100000000, UartBaudSettings.Current125P().Resolve(12000000), false);
             decoder.Feed(wave, wave.Length, valid, delegate { }); Check(decoder.FramingErrors > 0, "correction bypassed framing check");
         });
-        test("baud correction dialog previews actual speed and keeps DSL/USB profiles separate", delegate {
+        test("baud correction dialog previews actual speed and checks live sources", delegate {
             using (var view = new UsartView()) {
                 var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                 var live = (UartBaudSettings)typeof(UsartView).GetField("liveBaudSettings", flags).GetValue(view);
-                var file = (UartBaudSettings)typeof(UsartView).GetField("fileBaudSettings", flags).GetValue(view);
-                Check(live.Mode == UartBaudMode.Gd32Divider && live.Oversampling == 16 && file.Mode == UartBaudMode.Nominal, "UI defaults leaked across sources");
+                Check(live.Mode == UartBaudMode.Gd32Divider && live.Oversampling == 16 && view.HasDslogicModes, "incorrect live defaults or source menu");
                 using (var dialog = view.CreateBaudCorrectionDialog(live, 12000000, false, delegate { })) {
                     var mode = (System.Windows.Forms.ComboBox)dialog.Controls.Find("BaudCorrectionMode", true)[0];
                     var preview = (System.Windows.Forms.Label)dialog.Controls.Find("BaudCorrectionPreview", true)[0];

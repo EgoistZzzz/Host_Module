@@ -294,8 +294,8 @@ namespace MotorHost
             data.SetData(UsartView.CaptureDragFormat, false, Path.Combine(usart.ResultDirectory, "staged", fileName));
             typeof(Control).GetMethod("OnDragDrop", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
                 .Invoke(pages, new object[] { new DragEventArgs(data, 0, point.X, point.Y, DragDropEffects.Copy, DragDropEffects.Copy) });
-            await WaitFor(delegate { return Array.Exists(OwnedForms, f => f.Text.StartsWith("暂存预览")); }, "拖放没有打开独立预览");
-            var previewForm = Array.Find(OwnedForms, f => f.Text.StartsWith("暂存预览"));
+            await WaitFor(delegate { return Array.Exists(OwnedForms, f => f.Text.StartsWith("文件回放")); }, "拖放没有打开独立预览");
+            var previewForm = Array.Find(OwnedForms, f => f.Text.StartsWith("文件回放"));
             var previewScope = (CurveView)previewForm.Controls[0];
             await WaitFor(delegate { return previewScope.Windows.Count > 0; }, "缓存预览没有曲线");
             long before = usart.Receiver.Stats().Samples;

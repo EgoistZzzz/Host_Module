@@ -24,6 +24,7 @@ namespace MotorHost
                             case "--display-ui-smoke": await form.RunDisplayUiSmoke(output); break;
                             case "--ui-perf-smoke": await form.RunPerformanceSmoke(output); break;
                             case "--module-ui-smoke": await form.RunModuleUiSmoke(output); break;
+                            case "--meter-ui-smoke": await form.VerifyWaveAndMeterUi(output); break;
                             case "--ui-smoke":
                                 await form.RunUiSmoke(output);
                                 await form.RunModuleUiSmoke(Path.Combine(output, "module"));

@@ -4,9 +4,13 @@
 
 **[下载 Windows x64 便携包](https://github.com/EgoistZzzz/Host_Module/releases/latest/download/Host_Module-windows-x64.zip)** · [版本说明和校验文件](https://github.com/EgoistZzzz/Host_Module/releases/latest) · [操作手册](docs/QUICKSTART.md) · [从源码构建](docs/BUILD.md)
 
-## v0.5.0 更新
+## v0.6.0 图文指南
 
-串口每组采样的结构体从 104 字节减到 56 字节。缓存 120 万组时，这部分约少占 55 MiB，通道数组另计。CAN 与串口曲线共用绘图代码。日志写入失败会显示原因。
+**[打开图文使用说明](docs/QUICKSTART.md)** · [如何对齐固件波特率](docs/QUICKSTART.md#波特率怎么对上) · [录波和回放](docs/QUICKSTART.md#保存与回放)
+
+解压后也可双击 **Guide.html** 离线阅读。新版支持按设备响应查找端口、调节扭矩仪查询频率，以及把 BIN、CSV、MAT 拖到暂存区回放。扭矩仪仅保留串口，DSLogic 保留实时采集。
+
+![MotorHost 主界面](docs/images/start.png)
 
 从旧版更新时请先解压到新目录，保留原目录下的配置、录波和日志。开发者请注意，三个 PowerShell 构建脚本已移到 tools/，根目录的 Build.cmd 用法不变。
 
@@ -17,10 +21,10 @@
 | 我要做什么 | 从哪里开始 |
 |---|---|
 | 调速度、位置、电流或力位混合参数 | 在左上角选择 CiH408 CAN FD 或 CAN 2.0B E V1.2，再打开「运动控制」 |
-| 看串口调试数据 | 选串口和波特率，填入每秒发送的采样组数，然后把 CH 通道拖到「通道曲线」 |
-| 采集 UART 逻辑信号 | 选择 DSLogic 实时 USB 或打开 DSL 文件 |
-| 同时看扭矩、转速和功率 | 在「扭矩仪」选择串口或 TCP，连接后点击「显示测量曲线」 |
-| 保留刚才的数据 | 点「暂存缓存」，在「接收与记录」预览，再另存为 CSV、MAT 或 BIN |
+| 看串口调试数据 | 选串口和波特率，按固件每秒发送的帧数填写「采样率 (Hz)」，然后把 CH 通道拖到「通道曲线」 |
+| 采集 UART 逻辑信号 | 选择 DSLogic |
+| 同时看扭矩、转速和功率 | 在「扭矩仪」选择串口，连接后点击「显示测量曲线」 |
+| 保留刚才的数据 | 点「暂存缓存」，在「接收与记录 → 暂存文件」回放，再另存为 CSV、MAT 或 BIN |
 | 查版本或升级固件 | 在 CAN 空闲时打开「查询与设置」。升级前核对[设备与固件要求](docs/QUICKSTART.md#固件升级) |
 
 **暂停曲线时设备仍会运行。** 接入台架前请核对协议、关节 ID、限速和限流。经典 CAN 停止时只停止发帧，设备是否禁能需另行确认。

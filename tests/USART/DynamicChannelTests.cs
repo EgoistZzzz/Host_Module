@@ -102,6 +102,9 @@ public static class DynamicChannelTests
                 Check(File.ReadAllBytes(bin).SequenceEqual(expected) && StagedUsartCapture.NominalRate(bin) == 100,
                     "rebuilt BIN or nominal rate changed");
                 CaptureConversion.ConvertCsv(csv, mat, 20000);
+                var replay = StagedUsartCapture.ReadSnapshot(mat).ToArray();
+                Check(replay.Length == 2 && replay[1].BreakBefore && replay[1].Channels == 1 &&
+                    Math.Abs(replay[1].Seconds - .02) < 1e-9 && replay[0].Value(1) == -3 && replay[1].Value(0) == -8, "MAT replay changed");
                 using (var reader = new BinaryReader(File.OpenRead(mat)))
                 {
                     reader.BaseStream.Position = 126;

@@ -12,7 +12,7 @@ namespace MotorHost
     {
         readonly Color ink   = UiTheme.Ink;
         readonly Color muted = UiTheme.Muted;
-        readonly ComboBox connectionType = new ComboBox(), ports = new ComboBox(), modes = new ComboBox();
+        readonly ComboBox connectionType = new ComboBox(), ports = new SerialPortChoice(), modes = new ComboBox();
         readonly ComboBox frequencies = new ComboBox(), settings = new ComboBox();
         readonly ComboBox canProtocols = new ComboBox();
         MotorProfile SelectedProtocol
@@ -121,8 +121,6 @@ namespace MotorHost
                 string[] names = SerialPort.GetPortNames(); Array.Sort(names, StringComparer.OrdinalIgnoreCase);
                 foreach (string name in names) ports.Items.Add(name);
                 if (ports.Items.Contains(previous)) ports.SelectedItem = previous;
-                else if (ports.Items.Contains("COM8")) ports.SelectedItem = "COM8";
-                else if (ports.Items.Count > 0) ports.SelectedIndex = 0;
             }
             catch (Exception ex) { AddLog("读取串口列表失败：" + ex.Message); }
         }

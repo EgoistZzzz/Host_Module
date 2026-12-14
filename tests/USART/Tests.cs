@@ -70,6 +70,31 @@ public static class HostTests
                 a[5001].RawValues[0] = 99; a[5002].RawValues[1] = -77; a[5003].RawValues[2] = 55; a[7000].BreakBefore = true; h.Add(a); bool u = false, v = false, w = false, gap = false;
                 foreach (var s in h.PlotSnapshot(0, 2, 100)) { u |= s.Value(0) == 99; v |= s.Value(1) == -77; w |= s.Value(2) == 55; gap |= !s.Finite || s.BreakBefore; } Check(u && v && w && gap && h.Count == 10000, "peak/gap reduction");
             });
+            Test("long CH1 view keeps peaks and gaps even with interruptions in every pixel", delegate {
+                var h = new SignalHistory(60000, 90);
+                var samples = new SignalSample[60000];
+                for (int i = 0; i < samples.Length; i++) {
+                    int offset = i % 600;
+                    float y = offset == 50 ? -2 : offset == 540 ? 2 : offset == 300 ? float.NaN : 0;
+                    samples[i] = new SignalSample { Seconds = (i + .5) / 1000, Index = (uint)i,
+                        ChannelCount = 2, RawValues = new[] { 0f, y }, BreakBefore = offset == 100 || offset == 500 };
+                }
+                h.Add(samples);
+                var reduced = h.PlotSnapshot(0, 60, 100, 1);
+                int lows = 0, highs = 0, previous = -1;
+                foreach (var sample in reduced) {
+                    int index = (int)sample.Index;
+                    Check(index > previous, "unordered points");
+                    for (int j = previous + 1; j < index; j++)
+                        if (samples[j].BreakBefore || float.IsNaN(samples[j].Value(1)))
+                            Check(sample.BreakBefore, "bridged gap");
+                    if (sample.Value(1) == -2) lows++;
+                    if (sample.Value(1) == 2) highs++;
+                    previous = index;
+                }
+                Check(lows == 100 && highs == 100 && reduced.Length <= 1000, "missing peaks or unbounded reduction");
+                Check(!h.Snapshot()[499].BreakBefore, "history mutated");
+            });
             Test("full-rate cache retention and immutable frozen snapshot", delegate {
                 var h = new SignalHistory(); var a = new SignalSample[SignalHistory.Capacity + 100]; for (int i = 0; i < a.Length; i++) a[i].Seconds = i / 5000.0; h.Add(a); Check(h.Count <= SignalHistory.Capacity && h.Evicted >= 100, "cache unbounded"); var frozen = new SignalHistory(h.Snapshot()); h.Clear(); Check(frozen.Count > 0 && h.Count == 0, "frozen changed");
             });

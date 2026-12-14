@@ -17,7 +17,7 @@ $rules = @{
     '.github' = '\.(yml|yaml|md)$'
     'native' = '(^|/)(Cargo\.toml|Cargo\.lock|REFERENCE\.md|LICENSE[^/]*|COPYING[^/]*)$|\.rs$'
     'tests' = '(^tests/[^/]+\.(cs|py)$)|(^tests/(CAN|USART|UI)/[^/]+\.cs$)|(^tests/data/[^/]+$)'
-    'docs' = '^docs/[^/]+\.md$'
+    'docs' = '^docs/([^/]+\.md|images/[^/]+\.png)$'
     'tools' = '^tools/[^/]+\.ps1$'
 }
 foreach ($folder in $rules.Keys) {

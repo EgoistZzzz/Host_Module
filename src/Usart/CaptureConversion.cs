@@ -89,6 +89,72 @@ namespace MotorHost.Usart
             if (count != 0) WriteMatBatch(writer, layout, batch, channels, offset, count);
         }
 
+        // Read the uncompressed Level 5 matrices emitted by WriteMatLayout.
+        static long Matrix(BinaryReader r, string name, int columns, out int rows)
+        {
+            bool single = name == "data";
+            var invalid = new InvalidDataException("请使用 MotorHost 导出的 MAT 文件，矩阵不匹配：" + name);
+            if (r.ReadInt32() != 14) throw invalid;
+            long end = r.ReadInt32() + r.BaseStream.Position;
+            foreach (int tag in new[] { 6, 8, single ? 7 : 6, 0, 5, 8 })
+                if (r.ReadInt32() != tag) throw invalid;
+            rows = r.ReadInt32();
+            if (rows < 1 || (single && rows > WireProtocol.MaxChannels) || r.ReadInt32() != columns ||
+                r.ReadInt32() != 1 || r.ReadInt32() != name.Length ||
+                Encoding.ASCII.GetString(r.ReadBytes(name.Length)) != name) throw invalid;
+            r.BaseStream.Position += (8 - name.Length % 8) % 8;
+            long bytes = (long)rows * columns * (single ? 4 : 8);
+            if (r.ReadInt32() != (single ? 7 : 9) || r.ReadInt32() != bytes) throw invalid;
+            long start = r.BaseStream.Position;
+            if (end != start + bytes + (8 - bytes % 8) % 8 || end > r.BaseStream.Length) throw invalid;
+            r.BaseStream.Position = end;
+            return start;
+        }
+
+        internal static System.Collections.Generic.IEnumerable<SignalSample> ReadMat(string path, bool rebase)
+        {
+            using (var r = new BinaryReader(File.OpenRead(path)))
+            {
+                var stream = r.BaseStream;
+                stream.Position = 126;
+                if (r.ReadUInt16() != 0x4d49) throw new InvalidDataException("需要 MotorHost 导出的 MAT 文件。");
+                int n, channels, gaps, counts;
+                long time = Matrix(r, "time_s", 1, out n);
+                long data = Matrix(r, "data", n, out channels);
+                long gap = Matrix(r, "break_before", 1, out gaps);
+                long count = Matrix(r, "channel_count", 1, out counts);
+                if (gaps != n || counts != n) throw new InvalidDataException("MAT 帧数不一致。");
+                double origin = 0, previous = double.NegativeInfinity;
+                var values = new double[3, 2048];
+                for (int offset = 0; offset < n; offset += 2048)
+                {
+                    int length = Math.Min(2048, n - offset);
+                    int k = 0;
+                    foreach (long position in new[] { time, gap, count })
+                    {
+                        stream.Position = position + offset * 8L;
+                        for (int i = 0; i < length; i++) values[k, i] = r.ReadDouble();
+                        k++;
+                    }
+                    stream.Position = data + offset * channels * 4L;
+                    for (int i = 0; i < length; i++)
+                    {
+                        double t = values[0, i];
+                        int c = (int)values[2, i];
+                        if (double.IsNaN(t) || double.IsInfinity(t) || t < previous || c < 1 || c > channels || c != values[2, i])
+                            throw new InvalidDataException("MAT 时间或通道数无效。");
+                        if (rebase && offset + i == 0) origin = t;
+                        previous = t;
+                        var frame = new float[c];
+                        for (int j = 0; j < c; j++) frame[j] = r.ReadSingle();
+                        for (int j = c; j < channels; j++) r.ReadSingle();
+                        yield return new SignalSample { Index = (uint)(offset + i), Seconds = t - origin,
+                            SegmentSeconds = t - origin, ChannelCount = c, RawValues = frame, BreakBefore = values[1, i] != 0 };
+                    }
+                }
+            }
+        }
+
         sealed class MatLayout
         {
             public long Time, Data, Breaks, Counts;

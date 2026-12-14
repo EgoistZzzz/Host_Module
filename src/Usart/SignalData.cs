@@ -42,7 +42,7 @@ namespace MotorHost.Usart
         public long MissingSamples, Discontinuities;
         public SampleTimeline(double sampleRate, TimerTimeSettings timer = null)
         {
-            if (!(sampleRate >= 1 && sampleRate <= 1000000)) throw new ArgumentException("名义采样率范围为 1..1000000 组/s。");
+            if (!(sampleRate >= 1 && sampleRate <= 1000000)) throw new ArgumentException("采样率应为 1 至 1,000,000 Hz。");
             rate = sampleRate;
             timerAxis = new TimerTimeAxis(timer, rate);
         }
@@ -236,13 +236,13 @@ namespace MotorHost.Usart
             { var raw = new SignalSample[hi - lo]; for (int i = 0; i < raw.Length; i++) raw[i] = At(lo + i); return raw; }
             var output = new List<SignalSample>(pixels * 8);
             int a = lo; double scale = pixels / (end - start);
-            int[] picks = new int[8];
+            int[] picks = new int[14];
             while (a < hi)
             {
                 int bucket = (int)((At(a).Seconds - start) * scale), b = a + 1;
                 while (b < hi && (int)((At(b).Seconds - start) * scale) == bucket) b++;
                 picks[0] = a; picks[1] = b - 1; int picked = 2;
-                bool gap = false;
+                int firstGap = b, lastGap = -1;
                 int firstChannel = channel < 0 ? 0 : channel, lastChannel = channel < 0 ? Math.Min(3, At(a).Channels) : channel + 1;
                 for (int c = firstChannel; c < lastChannel; c++)
                 {
@@ -250,20 +250,39 @@ namespace MotorHost.Usart
                     for (int i = a; i < b; i++)
                     {
                         var value = At(i); float y = value.Value(c);
-                        gap |= value.BreakBefore || !WireProtocol.Finite(y);
+                        bool finite = WireProtocol.Finite(y);
+                        if (value.BreakBefore || !finite)
+                        {
+                            firstGap = Math.Min(firstGap, i); lastGap = Math.Max(lastGap, i);
+                            if (!finite) continue;
+                        }
                         if (y < low) { low = y; minIndex = i; } if (y > high) { high = y; maxIndex = i; }
                     }
                     picks[picked++] = minIndex; picks[picked++] = maxIndex;
                 }
-                if (gap)
+                // Keep the edges of interruptions without letting a noisy pixel
+                // expand into an unbounded number of points.
+                if (lastGap >= a)
                 {
-                    SignalSample value = At(a); value.RawValues = null;
-                    value.BreakBefore = true; output.Add(value);
+                    for (int i = Math.Max(a, firstGap - 1); i <= Math.Min(b - 1, firstGap + 1); i++) picks[picked++] = i;
+                    for (int i = Math.Max(a, lastGap - 1); i <= Math.Min(b - 1, lastGap + 1); i++) picks[picked++] = i;
                 }
-                else
+                Array.Sort(picks, 0, picked);
+                int previous = a - 1;
+                for (int i = 0; i < picked; i++)
                 {
-                    Array.Sort(picks, 0, picked); int previous = -1;
-                    for (int i = 0; i < picked; i++) if (picks[i] != previous) { output.Add(At(picks[i])); previous = picks[i]; }
+                    int index = picks[i];
+                    if (index == previous) continue;
+                    SignalSample point = At(index);
+                    // A skipped discontinuity must still separate the retained points.
+                    for (int j = Math.Max(previous + 1, firstGap); j < index && j <= lastGap && !point.BreakBefore; j++)
+                    {
+                        SignalSample skipped = At(j);
+                        point.BreakBefore = skipped.BreakBefore;
+                        for (int c = firstChannel; c < lastChannel && !point.BreakBefore; c++)
+                            point.BreakBefore = !WireProtocol.Finite(skipped.Value(c));
+                    }
+                    output.Add(point); previous = index;
                 }
                 a = b;
             }

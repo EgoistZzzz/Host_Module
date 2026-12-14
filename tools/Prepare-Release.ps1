@@ -19,8 +19,17 @@ function AddReleaseFile([string]$relative, [string]$path) {
 foreach ($relative in @('MotorHost.exe','MotorHost.exe.config','Start.cmd','tools/DSLogicBridge.exe','THIRD_PARTY_NOTICES.md','native/REFERENCE.md','native/Cargo.lock','docs/TIMER_CNT-TimeAxis.md')) {
     AddReleaseFile $relative (Join-Path $projectRoot $relative)
 }
-$quickstart = [IO.File]::ReadAllText((Join-Path $projectRoot 'docs/QUICKSTART.md')).Replace('(TIMER_CNT-TimeAxis.md)','(docs/TIMER_CNT-TimeAxis.md)').Replace('(../THIRD_PARTY_NOTICES.md)','(THIRD_PARTY_NOTICES.md)')
+foreach ($image in Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs/images') -Filter '*.png' -File) {
+    AddReleaseFile ('docs/images/' + $image.Name) $image.FullName
+}
+$quickstart = [IO.File]::ReadAllText((Join-Path $projectRoot 'docs/QUICKSTART.md')).Replace('(images/','(docs/images/').Replace('(TIMER_CNT-TimeAxis.md)','(docs/TIMER_CNT-TimeAxis.md)').Replace('(../THIRD_PARTY_NOTICES.md)','(THIRD_PARTY_NOTICES.md)')
 AddReleaseBytes 'README.md' ([Text.UTF8Encoding]::new($true).GetBytes($quickstart))
+if (Get-Command pwsh -ErrorAction SilentlyContinue) {
+    $htmlPath = Join-Path $outputDirectory 'Guide.html'
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Build-Guide.ps1') -OutputPath $htmlPath
+    if ($LASTEXITCODE -ne 0) { throw 'HTML guide generation failed' }
+    AddReleaseFile 'Guide.html' $htmlPath
+}
 foreach ($name in @('LICENSE','LICENSE.md','LICENSE.txt','COPYING','NOTICE')) { if (Test-Path -LiteralPath (Join-Path $projectRoot $name)) { AddReleaseFile $name (Join-Path $projectRoot $name) } }
 . (Join-Path $PSScriptRoot 'Build-Common.ps1')
 $cargoPath=Find-HostRustTool 'cargo'

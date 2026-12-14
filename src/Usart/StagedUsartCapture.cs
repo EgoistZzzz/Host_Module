@@ -16,6 +16,12 @@ namespace MotorHost.Usart
             return Path.Combine(directory, name + ".csv");
         }
 
+        internal static bool IsSupported(string path)
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            return ext == ".bin" || ext == ".csv" || ext == ".mat";
+        }
+
         internal static bool IsBinary(string path)
         { return Path.GetExtension(path).Equals(".bin", StringComparison.OrdinalIgnoreCase); }
 
@@ -43,7 +49,7 @@ namespace MotorHost.Usart
             bool csv = Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase);
             bool snapshot = csv && name.StartsWith("缓存_", StringComparison.Ordinal);
             bool recording = (csv || IsBinary(path)) && name.StartsWith("录波_", StringComparison.Ordinal);
-            if (!snapshot && !recording) throw new ArgumentException("该文件不属于暂存列表。");
+            if (!snapshot && !recording && !(name.StartsWith("导入_", StringComparison.Ordinal) && IsSupported(path))) throw new ArgumentException("该文件不属于暂存列表。");
             if (!File.Exists(path)) return;
             if (recording && !IsCompleteRecording(path)) throw new IOException("请先结束这份录波。");
 
@@ -89,6 +95,11 @@ namespace MotorHost.Usart
 
         internal static IEnumerable<SignalSample> ReadSnapshot(string path, bool rebase = true)
         {
+            if (Path.GetExtension(path).Equals(".mat", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (var sample in CaptureConversion.ReadMat(path, rebase)) yield return sample;
+                yield break;
+            }
             using (var reader = File.OpenText(path))
             {
                 string firstLine = reader.ReadLine();

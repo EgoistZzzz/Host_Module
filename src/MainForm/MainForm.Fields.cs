@@ -8,12 +8,14 @@ namespace MotorHost
     {
         // Keep the existing ComboBox as the data model, with a borderless edit
         // and a separate arrow inside a single, unclipped rectangular field.
-        internal static Panel EditableChoice(ComboBox model)
+        internal static Panel EditableChoice(ComboBox model, TextBox editor = null)
         {
             var panel = new BufferedPanel { Dock = DockStyle.Fill, BackColor = UiTheme.Surface,
                 Margin = new Padding(2, 2, 2, 2), Name = model.Name + "Field" };
-            var edit = new TextBox { BorderStyle = BorderStyle.None, AutoSize = false, Margin = Padding.Empty, TextAlign = HorizontalAlignment.Left,
-                Name = model.Name + "Editor", AccessibleName = model.AccessibleName, Text = model.Text };
+            var edit = editor ?? new TextBox();
+            edit.BorderStyle = BorderStyle.None; edit.AutoSize = false; edit.Margin = Padding.Empty;
+            edit.TextAlign = HorizontalAlignment.Left; edit.Name = model.Name + "Editor";
+            edit.AccessibleName = model.AccessibleName; edit.Text = model.Text;
             var arrow = new FieldArrow { TabStop = false };
             model.Visible = false; model.TabStop = false;
             panel.Controls.Add(model); panel.Controls.Add(edit); panel.Controls.Add(arrow);
@@ -73,9 +75,7 @@ namespace MotorHost
             protected override void OnPaint(PaintEventArgs e)
             {
                 e.Graphics.Clear(BackColor);
-                int x = Width / 2, y = Height / 2;
-                using (var brush = new SolidBrush(Enabled ? UiTheme.InkSecondary : UiTheme.Muted))
-                    e.Graphics.FillPolygon(brush, new[] { new Point(x - 3, y - 1), new Point(x + 3, y - 1), new Point(x, y + 2) });
+                UiNumericStyle.DrawArrow(e.Graphics, this, Width / 2, Height / 2, false);
             }
         }
 

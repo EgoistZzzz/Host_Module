@@ -44,9 +44,9 @@ namespace MotorHost.Usart
                 if (Blocks == 0 && (SerialFrameErrors > 0 || SerialParityErrors > 0))
                     return "串口帧/奇偶校验错误，核对两端波特率和 8N1";
                 if (Blocks == 0) return Bytes == 0 ? LogicInput && LogicSamples > 0 ? "已采集电平，尚无 UART 字节" : "等待接收" : "有字节但未识别数据帧，核对 COM / 波特率 / 固件模式";
-                if (LogicInput && UartFramingErrors > 0) return "DSLogic UART 停止位错误，检查波特率、采样率、阈值和接地";
+                if (LogicInput && UartFramingErrors > 0) return "DSLogic UART 停止位错误，检查波特率、逻辑采样率、阈值和接地";
                 if (InvalidPayloads > 0 || SerialErrors > 0 || SerialOverruns > 0) return "检测到帧长异常或串口错误";
-                if (DecodeLineUsagePercent > 100) return "所填名义组率超过当前串口容量，请按固件实际发送频率填写";
+                if (DecodeLineUsagePercent > 100) return "设定采样率超出串口带宽，请核对波特率和固件发送频率";
                 if (Nonfinite > 0) return "收到 JustFloat 数据，含非有限数值";
                 if (LastValidAge > 1) return "此前已收到 JustFloat 数据，当前无新帧";
                 return "正在接收 JustFloat";
@@ -69,7 +69,7 @@ namespace MotorHost.Usart
                 if (Error != null) return "连接/接收失败：" + Error;
                 if (LogicInput && Bytes == 0) return "DSLogic 已采集 " + LogicSamples + " 点（" + LogicLevel + "），尚无 UART 字节；检查 D" + LogicChannel + "、PB6、共地、反相和两端波特率。";
                 if (Bytes == 0) return Running ? "尚未收到字节。" : "尚未接收数据。";
-                if (Blocks > 0) return "JustFloat 已接收 " + Samples + " 组 / " + Channels + " 通道。" +
+                if (Blocks > 0) return "JustFloat 已接收 " + Samples + " 帧 / " + Channels + " 通道。" +
                     (InvalidPayloads > 0 ? "检测到 " + InvalidPayloads + " 个无效或不完整帧。" : "") +
                     (LastValidAge > 1 ? "最近无新帧。" : "");
                 if (SerialFrameErrors > 0 || SerialParityErrors > 0)
@@ -226,7 +226,7 @@ namespace MotorHost.Usart
                 }
                 else if (replay != null)
                 {
-                    if (Path.GetExtension(replay).Equals(".csv", StringComparison.OrdinalIgnoreCase))
+                    if (!StagedUsartCapture.IsBinary(replay))
                         ReadSnapshotPreview(replay);
                     else
                     {
@@ -303,7 +303,7 @@ namespace MotorHost.Usart
         }
         void ReadSnapshotPreview(string path)
         {
-            SetState("正在载入 CSV 数据");
+            SetState("正在载入回放数据");
             var batch = new List<SignalSample>(2048);
             int channels = 0;
             foreach (var sample in StagedUsartCapture.ReadSnapshot(path))
@@ -451,7 +451,7 @@ namespace MotorHost.Usart
             double now = watch.Elapsed.TotalSeconds;
             return new ReceiverStats { State = state, Source = source, Error = error, Running = running, Rate = rate, Baud = selectedBaud,
                 AutomaticLogging = automaticLogging,
-                TimeAxis = timerSettings.Enabled ? "TIMER CH" + timerSettings.Channel + " · " + (timerSettings.CountDown ? "固定下数段" : "固定上数段") : "名义采样序号",
+                TimeAxis = timerSettings.Enabled ? "TIMER CH" + timerSettings.Channel + " · " + (timerSettings.CountDown ? "固定下数段" : "固定上数段") : "按设定采样率计时",
                 TimerCorrected = timeline.TimerCorrected, TimerFallback = timeline.TimerFallback,
                 LogicInput = logicSettings != null, LogicSampleRate = logicSettings == null ? 0 : logicSettings.SampleRate, LogicChannel = logicSettings == null ? 0 : logicSettings.Channel,
                 LogicDecodeBaud = logicSettings == null ? 0 : logicSettings.DecodeBaud, LogicBaudDetails = logicSettings == null ? null : logicSettings.BaudMetadata,

@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Net;
-using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using MotorHost;
@@ -277,16 +275,69 @@ public static class HostTests
         return frame;
     }
 
+    static void TestSerialDiscovery()
+    {
+        var meter = new ProbeResponse();
+        var frame = new byte[17]; frame[0] = 1; frame[1] = 3; frame[2] = 12;
+        Assert(!meter.Feed(ProbeKind.Meter, frame, 17), "bad CRC accepted");
+        frame[15] = 0x93; frame[16] = 0x70;
+        Assert(meter.Feed(ProbeKind.Meter, frame, 17), "zero reading rejected");
+        var can = new ProbeResponse();
+        byte[] line = System.Text.Encoding.ASCII.GetBytes("V\r\rV01");
+        Assert(!can.Feed(ProbeKind.Can, line, line.Length), "echo accepted");
+        Assert(can.Feed(ProbeKind.Can, System.Text.Encoding.ASCII.GetBytes("02\r"), 3), "version not found");
+        can = new ProbeResponse();
+        line = System.Text.Encoding.ASCII.GetBytes("16e7497-dirty github.com/normaldotcom/other.git\r");
+        Assert(!can.Feed(ProbeKind.Can, line, line.Length), "unrelated firmware accepted");
+        line = System.Text.Encoding.ASCII.GetBytes("16e7497-dirty github.com/normaldotcom/canable2.git");
+        Assert(!can.Feed(ProbeKind.Can, line, line.Length), "partial version accepted");
+        Assert(can.Feed(ProbeKind.Can, new byte[] { 13 }, 1), "CANable 2 version not found");
+        var serial = new ProbeResponse();
+        byte[] raw = MotorHost.Usart.WireProtocol.EncodeFrames(1, 7, (i,c) => c);
+        Assert(!serial.Feed(ProbeKind.Usart, raw, raw.Length) && !serial.Feed(ProbeKind.Usart, raw, raw.Length)
+            && serial.Feed(ProbeKind.Usart, raw, raw.Length), "JustFloat frame count");
+            Assert(serial.ReliableStream, "clean stream rejected");
+            serial.Feed(ProbeKind.Usart, new byte[2048], 2048);
+            Assert(!serial.ReliableStream, "stale frames followed by noise accepted");
+        Equal(TorqueMeter.DefaultBaud, 19200);
+    }
+
     static void TestTorqueMeter()
     {
-        Test("meter decoding resynchronizes, checks CRC and keeps serial and TCP scales distinct", delegate {
+        Test("meter rate accepts fastest, manual Hz and presets, rejects invalid targets", delegate {
+            int hz;
+            Assert(MeterRate.TryParse("最快", out hz) && hz == 0, "fastest rejected");
+            Assert(MeterRate.TryParse(" 17 ", out hz) && hz == 17, "manual rate rejected");
+            foreach (var value in new[] { 1, 5, 30, 1000 })
+                Assert(MeterRate.TryParse(MeterRate.Caption(value), out hz) && hz == value, "rate did not round-trip");
+            foreach (var text in new[] { "", "0", "-1", "5.5", "1001 Hz", "Hz", "NaN", "1e3" })
+                Assert(!MeterRate.TryParse(text, out hz), "invalid rate accepted: " + text);
+            var rate = new MeterRate { Hz = 17 };
+            Reject(() => rate.Hz = -1);
+            Reject(() => rate.Hz = 1001);
+            Equal(rate.Hz, 17);
+        });
+        Test("DYN-200 decimal register and 11 Nm panel regression", delegate {
+            byte[] reply = { 1,3,4,0,0,0,1,0x3b,0xf3 };
+            int places = TorqueMeterDecoder.DecimalPlaces(reply);
+            Equal(places, 1);
+            reply[6] = 2;
+            Equal(TorqueMeterDecoder.DecimalPlaces(reply), -1);
+            var data = new byte[17]; data[0] = 1; data[1] = 3; data[2] = 12; data[6] = 110;
+            int crc = TorqueMeterDecoder.Crc(data, 15);
+            data[15] = (byte)crc; data[16] = (byte)(crc >> 8);
+            TorqueReading result = null;
+            new TorqueMeterDecoder(places).Feed(data, 17, value => result = value);
+            Equal(result.TorqueNm, 11.0);
+        });
+        Test("meter decoding resynchronizes, checks CRC and supports two decimal places", delegate {
             var payload = MeterFrame();
             var request = TorqueMeterDecoder.Request;
             Equal(BitConverter.ToString(request), "01-03-00-00-00-06-C5-C8");
             Equal(TorqueMeterDecoder.Crc(request, 6), 0xC8C5);
             for (int split = 1; split < payload.Length; split++)
             {
-                var serial = new TorqueMeterDecoder(true);
+                var serial = new TorqueMeterDecoder(2);
                 var results = new List<TorqueReading>();
                 byte[] corrupt = (byte[])payload.Clone(); corrupt[5] ^= 1;
                 serial.Feed(request, request.Length, results.Add);
@@ -299,53 +350,11 @@ public static class HostTests
                 Equal(results.Count, 1);
                 Equal(results[0].TorqueNm, -12.34); Equal(results[0].SpeedRpm, -456.0); Equal(results[0].PowerKw, 78.9);
             }
-            var network = new TorqueMeterDecoder(false);
+            var defaultDecoder = new TorqueMeterDecoder();
             TorqueReading reading = null;
-            network.Feed(payload, payload.Length, value => reading = value);
-            Assert(reading != null, "network frame rejected");
+            defaultDecoder.Feed(payload, payload.Length, value => reading = value);
+            Assert(reading != null, "defaultDecoder frame rejected");
             Equal(reading.TorqueNm, -123.4);
-        });
-        Test("meter TCP server polls through a loopback instrument and accepts a reconnect", delegate {
-            using (var stop = new CancellationTokenSource())
-            using (var listening = new ManualResetEventSlim())
-            using (var timeout = new AutoResetEvent(false))
-            using (var receiving = new AutoResetEvent(false))
-            using (var measured = new AutoResetEvent(false))
-            {
-                var listener = new TcpListener(IPAddress.Loopback, 0);
-                TorqueReading last = null;
-                var worker = Task.Run(() => TorqueMeter.ReadNetwork(listener, IPAddress.Loopback,
-                    value => { last = value; measured.Set(); },
-                    status => {
-                        if (status == MeterState.Listening) listening.Set();
-                        if (status == MeterState.TimedOut) timeout.Set();
-                        if (status == MeterState.Receiving) receiving.Set();
-                    }, stop.Token));
-                try
-                {
-                    Assert(listening.Wait(2000), "meter listener did not start");
-                    int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-                    for (int session = 0; session < 2; session++)
-                    {
-                        using (var peer = new TcpClient("127.0.0.1", port))
-                        using (var stream = peer.GetStream())
-                        {
-                            stream.ReadTimeout = 2200;
-                            var request = new byte[8];
-                            for (int i = 0; i < request.Length; i++) request[i] = (byte)stream.ReadByte();
-                            Equal(BitConverter.ToString(request), "01-03-00-00-00-06-C5-C8");
-                            if (session == 0) Assert(timeout.WaitOne(2000), "missing first reply did not time out");
-                            var frame = MeterFrame();
-                            stream.Write(frame, 0, 4); stream.Write(frame, 4, frame.Length - 4);
-                            Assert(measured.WaitOne(2000), "no decoded loopback sample");
-                            Assert(receiving.WaitOne(1000), "valid response did not restore receiving state");
-                            Equal(last.TorqueNm, -123.4);
-                            if (session == 0) Assert(timeout.WaitOne(2000), "lost meter connection did not mark a gap");
-                        }
-                    }
-                }
-                finally { stop.Cancel(); Assert(worker.Wait(2000), "meter listener did not stop"); }
-            }
         });
     }
 
@@ -353,6 +362,29 @@ public static class HostTests
     {
         try
         {
+            Test("COM menu labels preserve device names and omit duplicate port suffixes", delegate {
+                Equal(SerialPortChoice.Label("COM8", "USB Serial Port (COM8)"), "COM8  —  USB Serial Port");
+                Equal(SerialPortChoice.Label("COM10", "USB-CAN"), "COM10  —  USB-CAN");
+                Equal(SerialPortChoice.Label("COM1", null), "COM1");
+            });
+            Test("serial discovery requires a protocol response", TestSerialDiscovery);
+            Test("step arrows are exact vertical mirrors at 100 to 200 percent", delegate {
+                foreach (int dpi in new[] { 96, 120, 144, 168, 192 })
+                using (var image = new System.Drawing.Bitmap(24, 32))
+                using (var g = System.Drawing.Graphics.FromImage(image))
+                {
+                    int rows = DisplayLayout.Pixels(4, dpi), filled = 0;
+                    UiNumericStyle.DrawArrowPixels(g, 12, 8, true, dpi, System.Drawing.Color.Black);
+                    UiNumericStyle.DrawArrowPixels(g, 12, 24, false, dpi, System.Drawing.Color.Black);
+                    for (int y = 0; y < rows; y++)
+                        for (int x = 0; x < image.Width; x++) {
+                            var pixel = image.GetPixel(x, 8 - rows / 2 + y);
+                            Equal(pixel, image.GetPixel(x, 24 - rows / 2 + rows - 1 - y));
+                            if (pixel.A != 0) filled++;
+                        }
+                    Equal(filled, rows * (rows + 1));
+                }
+            });
             TestWaveforms();
             TestTorqueMeter();
             Test("golden speed +1 rpm / 1 A, matches recorded bench frame", delegate {

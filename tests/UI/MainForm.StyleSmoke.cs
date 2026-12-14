@@ -99,7 +99,7 @@ namespace MotorHost
                     }
                     SaveScreenshot(Path.Combine(output, "sidebar-" + mode + "-" + width + ".png"));
                 }
-                foreach (int kind in new[] { 0, 1, 2, 3, 4 }) {
+                foreach (int kind in new[] { 0, 1, 2 }) {
                     SelectMenuItem(source, kind);
                     baudModel.Text = "15000000"; portModel.Text = "COM123";
                     sampleRate.Value = sampleRate.Maximum; logicChannel.Value = 15;
@@ -112,7 +112,7 @@ namespace MotorHost
                         "顶部停止按钮未固定最右并跨两行");
                     report.AppendLine("width=" + width + ", source=" + kind);
                     CheckFieldBounds(usart.ConnectionBar, report);
-                    if (kind == 1 || kind == 2) {
+                    if (kind == 1) {
                         var bar = usart.ConnectionBar;
                         ModuleCheck(!bar.WrapContents && !portModel.Parent.Visible,
                             "DSLogic 未使用单行紧凑布局");
@@ -133,12 +133,12 @@ namespace MotorHost
                         if (!usart.ConnectionSettingsCollapsed)
                             ModuleCheck(jointId.Parent.Size == sampleRate.Parent.Size &&
                                 jointId.Parent.PointToScreen(Point.Empty).X == sampleRate.Parent.PointToScreen(Point.Empty).X,
-                                "DSLogic 组率框未与上方 ID 框等宽对齐");
+                                "DSLogic 采样率框未与上方 ID 框等宽对齐");
                     }
                     CheckLeftMiddleInputs(this);
                     var rateEditor = ScopeControl<TextBox>(sampleRate.Parent, "UsartSampleRateEditor");
                     ModuleCheck(jointId.Parent.Size == rateEditor.Parent.Size && jointId.Bounds == rateEditor.Bounds,
-                        "ID 与组率字段大小或文字留白不一致");
+                        "ID 与采样率字段大小或文字留白不一致");
                     int rateOffset = rateEditor.Top * 2 + rateEditor.Height - rateEditor.Parent.Height;
                     ModuleCheck(Math.Abs(rateOffset) <= 2, "采样率文字未竖向居中");
                     rateEditor.Text = "25,000";

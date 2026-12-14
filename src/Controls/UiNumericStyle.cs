@@ -28,12 +28,27 @@ namespace MotorHost
         {
             graphics.SmoothingMode = SmoothingMode.None;
             graphics.Clear(button.Enabled && hovered ? UiTheme.AccentSubtle : button.BackColor);
-            int x = button.Width / 2, y = button.Height / 2;
-            int w = Math.Max(3, (int)Math.Round(4 * DisplayLayout.DpiFor(button) / 96f));
-            int h = Math.Max(1, (int)Math.Round(2 * DisplayLayout.DpiFor(button) / 96f));
-            using (var brush = new SolidBrush(button.Enabled ? UiTheme.InkSecondary : UiTheme.Muted))
-                graphics.FillPolygon(brush, up ? new[] { new Point(x, y - h), new Point(x - w, y + h), new Point(x + w, y + h) }
-                    : new[] { new Point(x - w, y - h), new Point(x + w, y - h), new Point(x, y + h) });
+            DrawArrow(graphics, button, button.Width / 2, button.Height / 2, up);
+        }
+        internal static void DrawArrow(Graphics graphics, Control button, int x, int y, bool up)
+        {
+            DrawArrowPixels(graphics, x, y, up, DisplayLayout.DpiFor(button), button.Enabled ? UiTheme.InkSecondary : UiTheme.Muted);
+        }
+        internal static void DrawArrowPixels(Graphics graphics, int x, int y, bool up, int dpi, Color color)
+        {
+            var smoothing = graphics.SmoothingMode;
+            graphics.SmoothingMode = SmoothingMode.None;
+            int rows = Math.Max(3, DisplayLayout.Pixels(4, dpi));
+            int top = y - rows / 2;
+            // GDI+ excludes the lower polygon edge. Mirror identical pixel rows
+            // so both arrows keep the same tip, base and filled area at every DPI.
+            using (var brush = new SolidBrush(color))
+                for (int i = 0; i < rows; i++)
+                {
+                    int half = i + 1;
+                    graphics.FillRectangle(brush, x - half, top + (up ? i : rows - 1 - i), 2 * half, 1);
+                }
+            graphics.SmoothingMode = smoothing;
         }
     }
 }

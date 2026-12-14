@@ -28,9 +28,9 @@ namespace MotorHost.Usart
             TextRenderer.DrawText(g, s.State + "\n" + s.Source + "\n" + s.ValidationStatus, Font, sourceBounds,
                 s.Error == null ? Color.FromArgb(83, 104, 126) : Color.Firebrick,
                 TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis);
-            string[] names = { "接收字节", "有效帧", "有效采样组", "已识别通道", "无效帧", "丢弃字节", "非有限数值",
-                "串口异常", "串口溢出", "帧错误", "奇偶校验错", "缓存采样组", s.RecordingPath != null && StagedUsartCapture.IsBinary(s.RecordingPath) ? "录波丢弃字节" : "录波丢弃组",
-                "TIMER 校正组", "TIMER 回退组", "逻辑采样数", "UART 停止位错", "UART 假起始" };
+            string[] names = { "接收字节", "有效帧", "有效采样数", "通道数", "无效帧", "丢弃字节", "非有限数值",
+                "串口异常", "串口溢出", "帧错误", "奇偶校验错误", "缓存帧数", s.RecordingPath != null && StagedUsartCapture.IsBinary(s.RecordingPath) ? "录波丢弃字节" : "录波丢帧数",
+                "TIMER 校正帧数", "TIMER 回退帧数", "逻辑采样数", "UART 停止位错误", "UART 假起始" };
             long[] values = { s.Bytes, s.Blocks, s.Samples, s.Channels, s.InvalidPayloads, s.Discarded, s.Nonfinite,
                 s.SerialErrors, s.SerialOverruns, s.SerialFrameErrors, s.SerialParityErrors, s.Cached, s.RecordDropped,
                 s.TimerCorrected, s.TimerFallback, s.LogicSamples, s.UartFramingErrors, s.UartFalseStarts };

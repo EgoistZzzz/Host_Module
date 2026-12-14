@@ -27,7 +27,6 @@ namespace MotorHost.Usart
         {
             int width = OccupiedWidth(logicChannelLabel) + OccupiedWidth(logicChannelField) + OccupiedWidth(logicInvert);
             if (SourceKind == InputSource.LogicUsb) width += OccupiedWidth(logicRateLabel) + OccupiedWidth(logicRate.Parent);
-            else width += captureClock.GetPreferredSize(Size.Empty).Width + captureClock.Margin.Horizontal;
             return width;
         }
         void InitializeConnectionLayout()
@@ -89,7 +88,7 @@ namespace MotorHost.Usart
         void UpdateConnectionLayout()
         {
             if (arrangingConnection || captureSettingsHost == null || ConnectionBar.ClientSize.Width < 1) return;
-            bool logic = SourceKind == InputSource.LogicUsb || SourceKind == InputSource.LogicFile;
+            bool logic = SourceKind == InputSource.LogicUsb;
             int available = Math.Max(1, ConnectionBar.ClientSize.Width - ConnectionBar.Padding.Horizontal);
             int primary = OccupiedWidth(source.Parent) + OccupiedWidth(connect) + 4;
             int fullWidth = primary + CommonOptionsWidth + LogicOptionsWidth();

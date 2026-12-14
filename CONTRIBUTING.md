@@ -30,6 +30,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\Build.ps1 -Test
 .\MotorHost.exe --display-ui-smoke 'tests\results\display'
 .\MotorHost.exe --style-ui-smoke 'tests\results\style'
 .\MotorHost.exe --module-ui-smoke 'tests\results\module'
+.\HostUiTests.exe --meter-ui-smoke 'tests\results\meter'
 .\MotorHost.exe --ui-smoke 'tests\results\full'
 ```
 
