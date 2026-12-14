@@ -6,7 +6,7 @@
 
 ## 图文指南
 
-**[打开图文使用说明](docs/QUICKSTART.md)** · [如何对齐固件波特率](docs/QUICKSTART.md#波特率怎么对上) · [改 debug.c 和查变量](docs/QUICKSTART.md#自定义串口输出) · [录波和回放](docs/QUICKSTART.md#保存与回放)
+**[打开图文使用说明](docs/QUICKSTART.md)** · [如何对齐固件波特率](docs/QUICKSTART.md#波特率怎么对上) · [改 debug.c 和查变量](docs/QUICKSTART.md#自定义串口输出) · [波特率校正](docs/QUICKSTART.md#波特率校正) · [时间轴校正](docs/QUICKSTART.md#时间轴校正) · [录波和回放](docs/QUICKSTART.md#保存与回放)
 
 解压后也可双击 **Guide.html** 离线阅读。新版支持按设备响应查找端口、调节扭矩仪查询频率，以及把 BIN、CSV、MAT 拖到暂存区回放。扭矩仪仅保留串口，DSLogic 保留实时采集。
 
