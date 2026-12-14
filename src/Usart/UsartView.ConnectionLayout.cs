@@ -2,7 +2,7 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     public sealed partial class UsartView
     {
@@ -65,12 +65,12 @@ namespace PhaseCurrentHost
             {
                 Font = ConnectionBar.Font;
                 captureSettingsPanel.Font = Font;
-                SizeField(source.Parent, 160, dpi);
-                SizeField(ports.Parent, 112, dpi);
-                SizeField(baud.Parent, 124, dpi);
-                SizeField(sampleRate.Parent, 124, dpi);
-                SizeField(logicChannelField, 64, dpi);
-                SizeField(logicRate.Parent, 72, dpi);
+                ConnectionStrip.SizeField(source.Parent, 160, dpi);
+                ConnectionStrip.SizeField(ports.Parent, 112, dpi);
+                ConnectionStrip.SizeField(baud.Parent, 124, dpi);
+                ConnectionStrip.SizeField(sampleRate.Parent, 124, dpi);
+                ConnectionStrip.SizeField(logicChannelField, 64, dpi);
+                ConnectionStrip.SizeField(logicRate.Parent, 72, dpi);
                 foreach (Label label in new[] { (Label)baudField.Controls[0], (Label)sampleRateField.Controls[0], logicChannelLabel, logicRateLabel })
                     AlignConnectionLabel(label, Font, dpi);
                 int logicMargin = MotorHost.DisplayLayout.Pixels(2, dpi);

@@ -1,7 +1,8 @@
 # Host_Module 开发入口
 
-本项目唯一的完整项目记忆是 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。开始工作先读该文件和 README.md，再核对相关源码、测试及实际结果。不要创建另一份重复的交接/项目记忆文档；新决策统一更新 PROJECT_MEMORY.md。
+用户当前的明确要求优先于技能和历史建议。统一上位机在本仓库开发，独立 CAN 和 USART 工程只作历史参考。
 
-按“当前工作状态 → 按任务定位 → 相关源码和测试”接手。实现与记录遵循 [CONTRIBUTING.md](CONTRIBUTING.md)。只在输入边界校验，避免重复防御分支。保留设备安全、协议与资源管理约束。
-
-继续在本仓库开发上位机；外部冻结 Origin 目录保持只读。固件、烧录、实机运动须有独立明确授权。用户后续指令优先。
+- 接续开发从 [项目记忆](PROJECT_MEMORY.md) 的当前状态和对应模块进入。按需查[操作手册](docs/QUICKSTART.md)、[构建说明](docs/BUILD.md)或[验证约定](CONTRIBUTING.md)。
+- 用实际源码和测试核实行为。优先复用实现，在输入边界校验，保留设备保护、协议时序和资源释放。
+- 项目状态或决定有变化时更新唯一的 PROJECT_MEMORY.md。版本历史查 Git 和 Releases。
+- 外部 Origin 保持只读。固件修改、烧录、实机运动和对外发布需要对应授权。

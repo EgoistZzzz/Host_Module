@@ -4,7 +4,7 @@ using System.IO;
 using System.Reflection;
 using System.Threading;
 using MotorHost;
-using PhaseCurrentHost;
+using MotorHost.Usart;
 
 public static class LoggingTests
 {
@@ -33,6 +33,32 @@ public static class LoggingTests
                     worker.Start(new MotionCommand(1, MotionMode.Speed, 1, 1, 1, 0)); Wait(delegate { return State(worker, ref state, SessionState.Running); });
                     Thread.Sleep(100); Check(!Directory.Exists(logs) && worker.LogPath == null, "disabled logging wrote disk");
                     worker.Stop(1); Wait(delegate { return State(worker, ref state, SessionState.Idle); });
+                }
+            } finally { Directory.Delete(dir, true); }
+        });
+        test("CAN log creation error is visible and does not report success", delegate {
+            string dir = Temporary();
+            try {
+                string file = Path.Combine(dir, "occupied");
+                File.WriteAllText(file, "fixture");
+                using (var worker = new HostWorker(file, false)) {
+                    SessionState state = SessionState.Disconnected;
+                    worker.Connect(true, "", 1);
+                    Wait(delegate { return State(worker, ref state, SessionState.Idle); });
+                    worker.SetAutomaticLogging(true);
+                    bool failed = false;
+                    Wait(delegate {
+                        HostEvent item;
+                        while (worker.Events.TryDequeue(out item)) {
+                            if (item.Kind != "notice") continue;
+                            Check(!item.Text.Contains("自动日志已开启"), "false logging success");
+                            if (item.Text.Contains("日志文件不可写")) failed = true;
+                            if (item.Text.Contains("自动日志已关闭")) return failed;
+                        }
+                        if (failed) worker.SetAutomaticLogging(false);
+                        return false;
+                    });
+                    Check(worker.LogPath == null, "unwritable log published");
                 }
             } finally { Directory.Delete(dir, true); }
         });

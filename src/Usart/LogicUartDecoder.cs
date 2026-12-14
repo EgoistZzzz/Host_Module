@@ -1,6 +1,6 @@
 using System;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     // A single bit plane: sample n is bit (n & 7) of byte (n >> 3), as in DSView.
     // State survives USB/.dsl boundaries. Only UART bytes go to the JustFloat parser.

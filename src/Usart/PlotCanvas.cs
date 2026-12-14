@@ -4,7 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     [Flags]
     internal enum ResizeSide { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8 }
@@ -15,7 +15,7 @@ namespace PhaseCurrentHost
             Color.FromArgb(38, 101, 212), Color.FromArgb(11, 137, 120), Color.FromArgb(167, 80, 164),
             Color.FromArgb(203, 105, 24), Color.FromArgb(55, 131, 181), Color.FromArgb(164, 64, 81)
         };
-        internal readonly CurrentPlot Chart = new CurrentPlot();
+        internal readonly SignalPlot Chart = new SignalPlot();
         internal readonly Label TitleBar = new Label();
         internal readonly Button CloseButton = new MotorHost.UiButton();
         internal readonly Button ResetButton = new MotorHost.UiButton(), SettingsButton = new MotorHost.UiButton();
@@ -142,7 +142,7 @@ namespace PhaseCurrentHost
         }
         internal void ApplySettings(double seconds, bool stacked, bool follow, PlotAxisRange x, PlotAxisRange[] y, bool[] automatic)
         {
-            if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < .00005 || seconds > CurrentHistory.MaximumRetentionSeconds ||
+            if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < .00005 || seconds > SignalHistory.MaximumRetentionSeconds ||
                 y.Length != (stacked ? Chart.GroupCount : 1) || automatic.Length != y.Length)
                 throw new ArgumentException("请检查默认时长与坐标设置。");
             Chart.EndPan(); DefaultSeconds = seconds; Chart.Stacked = stacked; Chart.FollowTime = follow; Chart.View.X = x;

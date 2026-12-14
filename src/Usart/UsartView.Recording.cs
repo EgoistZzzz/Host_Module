@@ -5,7 +5,7 @@ using System.IO;
 using System.Globalization;
 using System.Windows.Forms;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     internal sealed class ReceiveStatistics : Control
     {
@@ -55,7 +55,7 @@ namespace PhaseCurrentHost
         readonly TableLayoutPanel recordingLayout = new TableLayoutPanel();
         readonly NumericUpDown cacheSeconds = new NumericUpDown {
             Name = "UsartCacheSeconds", AccessibleName = "缓存时长（秒）", Minimum = 1,
-            Maximum = CurrentHistory.MaximumRetentionSeconds, Value = CurrentHistory.DefaultRetentionSeconds, Width = 78
+            Maximum = SignalHistory.MaximumRetentionSeconds, Value = SignalHistory.DefaultRetentionSeconds, Width = 78
         };
         Control BuildRecordingPage()
         {

@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
-    public enum TimerTimeStatus { Nominal, Corrected, MissingChannel, InvalidCount, UnsupportedFormat }
+    public enum TimerTimeStatus { Nominal, Corrected, MissingChannel, InvalidCount }
 
     // JustFloat carries values, not field identities or the timer direction bit.
     // A fixed counting branch must be known independently; CNT is not a timestamp.
@@ -67,11 +67,10 @@ namespace PhaseCurrentHost
         public TimerTimeAxis(TimerTimeSettings value, double rate)
         { settings = (value ?? new TimerTimeSettings()).Copy(); if (settings.Enabled) settings.Validate(rate); }
         public void Reset() { anchored = false; previous = TimerTimeStatus.Nominal; }
-        public void Apply(ref CurrentSample sample)
+        public void Apply(ref SignalSample sample)
         {
             if (!settings.Enabled) return;
-            sample.TimerStatus = sample.Version != WireProtocol.NoWireVersion ? TimerTimeStatus.UnsupportedFormat :
-                settings.Channel >= sample.Channels ? TimerTimeStatus.MissingChannel : TimerTimeStatus.Corrected;
+            sample.TimerStatus = settings.Channel >= sample.Channels ? TimerTimeStatus.MissingChannel : TimerTimeStatus.Corrected;
             if (sample.TimerStatus == TimerTimeStatus.Corrected) {
                 float count = sample.Value(settings.Channel);
                 if (!WireProtocol.Finite(count) || count < 0 || count > settings.MaxCount || count != Math.Floor(count))

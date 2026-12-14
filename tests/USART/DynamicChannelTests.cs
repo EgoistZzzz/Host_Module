@@ -6,7 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
-using PhaseCurrentHost;
+using MotorHost.Usart;
 
 public static class DynamicChannelTests
 {
@@ -25,7 +25,7 @@ public static class DynamicChannelTests
                             0,0,0x80,0x40, 0,0,0x80,0x7f };
             for (int split = 0; split <= data.Length; split++)
             {
-                var p = new StreamParser(); var blocks = new List<CurrentBlock>();
+                var p = new StreamParser(); var blocks = new List<SampleBlock>();
                 p.Feed(data, 0, split, blocks.Add); p.Feed(data, split, data.Length - split, blocks.Add);
                 Check(blocks.Count == 2 && blocks[0].Values.SequenceEqual(new[] { 1f, -2.5f }) &&
                     blocks[1].ChannelCount == 1 && blocks[1].FirstIndex == 1 && blocks[1].Values[0] == 4, "wrong frame");
@@ -33,14 +33,14 @@ public static class DynamicChannelTests
             }
         });
         test("JustFloat keeps a split frame and recovers after oversized, misaligned and truncated data", delegate {
-            var p = new StreamParser(); var blocks = new List<CurrentBlock>();
+            var p = new StreamParser(); var blocks = new List<SampleBlock>();
             byte[] good = Frame(7, 1), tail = { 0, 0, 0x80, 0x7f };
             byte[] bad = Enumerable.Repeat((byte)0x55, 10000).Concat(tail).Concat(new byte[] { 0x01 }).Concat(tail).ToArray();
             p.Feed(bad, 0, bad.Length, blocks.Add);
-            p.Feed(good, 0, good.Length - 1, blocks.Add); p.Flush(blocks.Add);
+            p.Feed(good, 0, good.Length - 1, blocks.Add);
             Check(p.BufferedBytes == good.Length - 1 && blocks.Count == 0, "incomplete frame emitted");
             p.Feed(good, good.Length - 1, 1, blocks.Add);
-            p.Feed(good, 0, good.Length - 1, blocks.Add); p.Flush(blocks.Add, true);
+            p.Feed(good, 0, good.Length - 1, blocks.Add); p.Complete();
             Check(blocks.Count == 1 && blocks[0].BreakBefore && p.InvalidPayloads == 3 && p.NoiseBytes == bad.Length + good.Length - 1, "recovery");
         });
         test("JustFloat firmware layouts use 32/60 bytes, with nominal sample time independent of baud", delegate {
@@ -84,8 +84,8 @@ public static class DynamicChannelTests
                 using (var recording = new CsvRecorder(csv, "nominal_sample_rate=100", false))
                 {
                     recording.Add(new[] {
-                        new CurrentSample { Index = 20, Seconds = 1.25, ChannelCount = 2, RawValues = new[] { 2.5f, -3f } },
-                        new CurrentSample { Index = 22, Seconds = 1.27, ChannelCount = 1, RawValues = new[] { -8f } }
+                        new SignalSample { Index = 20, Seconds = 1.25, ChannelCount = 2, RawValues = new[] { 2.5f, -3f } },
+                        new SignalSample { Index = 22, Seconds = 1.27, ChannelCount = 1, RawValues = new[] { -8f } }
                     });
                     Check(!StagedUsartCapture.IsCompleteRecording(csv), "active CSV listed as complete");
                     recording.Finish("");
@@ -167,8 +167,8 @@ public static class DynamicChannelTests
             {
                 string csv = StagedUsartCapture.NewPath(directory, false);
                 StagedUsartCapture.SaveSnapshot(csv, new[] {
-                    new CurrentSample { Seconds = 4, Index = 80, ChannelCount = 2, RawValues = new[] { 1.25f, float.NaN } },
-                    new CurrentSample { Seconds = 4.125, Index = 81, ChannelCount = 2, RawValues = new[] { -3f, 7f }, BreakBefore = true }
+                    new SignalSample { Seconds = 4, Index = 80, ChannelCount = 2, RawValues = new[] { 1.25f, float.NaN } },
+                    new SignalSample { Seconds = 4.125, Index = 81, ChannelCount = 2, RawValues = new[] { -3f, 7f }, BreakBefore = true }
                 });
                 using (var view = new Receiver())
                 {
@@ -212,18 +212,18 @@ public static class DynamicChannelTests
             }
         });
         test("JustFloat max-channel decoder and sample cache sustain full-rate input", delegate {
-            var watch = Stopwatch.StartNew(); var parser = new StreamParser(); var sequence = new SequenceTracker(20000);
-            var history = new CurrentHistory(); var bytes = Frame(64, 32);
+            var watch = Stopwatch.StartNew(); var parser = new StreamParser(); var sequence = new SampleTimeline(20000);
+            var history = new SignalHistory(); var bytes = Frame(64, 32);
             for (int group = 0; group < 1250; group++)
-                parser.Feed(bytes, 0, bytes.Length, delegate(CurrentBlock b) { history.Add(sequence.Decode(b)); });
+                parser.Feed(bytes, 0, bytes.Length, delegate(SampleBlock b) { history.Add(sequence.Decode(b)); });
             Check(parser.Samples == 40000 && parser.BufferedBytes == 0 && watch.Elapsed.TotalSeconds < 2, "cannot sustain 20k rows/s");
         });
         test("CH selected-channel decimation keeps a high-index impulse without NaN from another channel", delegate {
-            var block = new CurrentBlock(2000, 12) { Version = 4 };
+            var block = new SampleBlock(2000, 12);
             for (int i = 0; i < 2000; i++) block.Values[i * 12] = float.NaN;
             block.Values[1000 * 12 + 11] = 999;
-            var history = new CurrentHistory(3000); history.Add(new SequenceTracker(20000).Decode(block));
-            Check(history.PlotSnapshot(0, .1, 100, 11).Any(delegate(CurrentSample s) { return s.Value(11) == 999; }), "high CH peak lost");
+            var history = new SignalHistory(3000); history.Add(new SampleTimeline(20000).Decode(block));
+            Check(history.PlotSnapshot(0, .1, 100, 11).Any(delegate(SignalSample s) { return s.Value(11) == 999; }), "high CH peak lost");
         });
         test("CH table detects count changes and never retains physical labels", delegate {
             using (var view = new UsartView()) {
@@ -260,7 +260,7 @@ public static class DynamicChannelTests
                 browser.CreateControl();
                 var tree = (TreeView)browser.Controls.Find("UsartSignals", true)[0];
                 Check(tree.Handle != IntPtr.Zero, "native channel tree unavailable");
-                var sample = new CurrentSample { ChannelCount = 7, RawValues = new float[7] };
+                var sample = new SignalSample { ChannelCount = 7, RawValues = new float[7] };
                 browser.UpdateGroup(7, sample);
                 tree.SelectedNode = tree.Nodes[6];
                 var selected = tree.SelectedNode;

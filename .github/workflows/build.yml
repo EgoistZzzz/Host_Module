@@ -20,7 +20,7 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Path tests/results/ci -Force | Out-Null
-          & ./BuildAll.ps1 -CsOnly -Test *>&1 | Tee-Object tests/results/ci/unit.txt
+          & ./tools/BuildAll.ps1 -CsOnly -Test *>&1 | Tee-Object tests/results/ci/unit.txt
       - name: Save offline test log
         if: always()
         uses: actions/upload-artifact@v7
@@ -39,4 +39,4 @@ jobs:
       - name: Test and build DSLogic bridge without opening USB
         shell: powershell
         run: |
-          & ./BuildNative.ps1 -Test
+          & ./tools/BuildNative.ps1 -Test

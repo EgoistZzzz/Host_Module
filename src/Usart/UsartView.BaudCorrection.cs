@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Windows.Forms;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     public sealed partial class UsartView
     {

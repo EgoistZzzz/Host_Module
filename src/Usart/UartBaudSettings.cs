@@ -1,7 +1,7 @@
 using System;
 using System.Globalization;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     public enum UartBaudMode { Nominal, Gd32Divider, Manual }
 

@@ -6,7 +6,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading;
-using PhaseCurrentHost;
+using MotorHost.Usart;
 
 public static class DslogicTests
 {
@@ -102,7 +102,7 @@ public static class DslogicTests
         test("logic waveform feeds JustFloat parser with exact float values", delegate {
             long valid; var bytes = Frames(4); var wave = Wave(bytes, 100000000, 10000000, false, -1, out valid); LogicUartDecoder decoder;
             var decoded = Decode(wave, valid, 131, 100000000, 10000000, false, out decoder);
-            var parser = new StreamParser(); var blocks = new List<CurrentBlock>(); parser.Feed(decoded, 0, decoded.Length, blocks.Add);
+            var parser = new StreamParser(); var blocks = new List<SampleBlock>(); parser.Feed(decoded, 0, decoded.Length, blocks.Add);
             Check(parser.Blocks == 128 && parser.Samples == 128 && parser.InvalidPayloads == 0 && blocks[0].Values[1] == -3, "PCUR values/frame validation");
         });
         test("misaligned frame from a logic trace is discarded and later frames recover", delegate {
@@ -162,7 +162,7 @@ public static class DslogicTests
                         decoder.Feed(part, count, Math.Min(count * 8L, valid - offset * 8L), delegate(byte[] d, int n) { decoded.AddRange(d.Take(n)); });
                     }
                     Check(bytes.SequenceEqual(decoded) && decoder.FramingErrors == 0 && decoder.FalseStarts == 0, "physical byte/stop mismatch");
-                    var parser = new StreamParser(); parser.Feed(decoded.ToArray(), 0, decoded.Count, delegate { }); parser.Flush(delegate { }, true);
+                    var parser = new StreamParser(); parser.Feed(decoded.ToArray(), 0, decoded.Count, delegate { }); parser.Complete();
                     Check(parser.Blocks == 96 && parser.InvalidPayloads == 0 && parser.Samples == 96, "physical frame validation/frames");
                 }
             });

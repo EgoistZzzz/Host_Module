@@ -1,15 +1,15 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
-using PhaseCurrentHost;
+using MotorHost.Usart;
 using MotorHost;
 
 public static class ScopePlotTests
 {
     static void Check(bool value, string message) { if (!value) throw new Exception(message); }
-    static CurrentSample Sample(double time, uint index, float value)
+    static SignalSample Sample(double time, uint index, float value)
     {
-        return new CurrentSample { Seconds = time, Index = index, Segment = 1,
+        return new SignalSample { Seconds = time, Index = index, Segment = 1,
             ChannelCount = 1, RawValues = new[] { value }, RawOffset = 0 };
     }
     static bool HasColor(Bitmap bitmap, Point location, Color expected)
@@ -170,17 +170,17 @@ public static class ScopePlotTests
             history.Add(300, command); Check(history.Range(0, 1000, 0)[0].Seconds >= 180, "retention was ignored");
         });
         test("reference steps hold actual sent values and leave stop gaps without interpolation markers", delegate {
-            using (var plot = new CurrentPlot()) {
+            using (var plot = new SignalPlot()) {
                 plot.Size = new Size(900, 380);
                 var series = new ScopeSeries(ScopeChannel.Reference(1), Color.Blue); plot.Series.Add(series);
                 var history = new ReferenceHistory();
                 history.Add(100, new MotionCommand(1, MotionMode.Speed, 1, 1, 1, 0, 50));
                 history.Add(101, new MotionCommand(1, MotionMode.Speed, 3, 1, 1, 0, 50)); history.End(101.25);
                 plot.SetSamples(series, history.Range(0, 1.5, 100));
-                plot.View.X = new PhaseCurrentHost.PlotAxisRange(0, 1.5); plot.View.Y = new PhaseCurrentHost.PlotAxisRange(0, 4);
+                plot.View.X = new MotorHost.PlotAxisRange(0, 1.5); plot.View.Y = new MotorHost.PlotAxisRange(0, 4);
                 Func<double, float, Point> point = delegate(double time, float value) {
                     Point location;
-                    plot.TryGetSampleLocation(series, new CurrentSample { Seconds = time, ChannelCount = 5,
+                    plot.TryGetSampleLocation(series, new SignalSample { Seconds = time, ChannelCount = 5,
                         RawValues = new[] { float.NaN, value, float.NaN, float.NaN, float.NaN } }, out location);
                     return location;
                 };
@@ -192,7 +192,7 @@ public static class ScopePlotTests
                 }
                 Check(!plot.SelectPointAt(point(.5, 1)) && plot.SelectPointAt(point(1, 3)) &&
                     plot.Annotations[0].Sample.Seconds == 1, "step line was treated as a transmitted sample");
-                plot.View.X = new PhaseCurrentHost.PlotAxisRange(.2, .8);
+                plot.View.X = new MotorHost.PlotAxisRange(.2, .8);
                 plot.UpdateYRanges(); Check(plot.View.Y.Minimum < 1 && plot.View.Y.Maximum > 1, "held predecessor missing from auto Y");
             }
         });
@@ -250,25 +250,25 @@ public static class ScopePlotTests
             }
         });
         test("nominal cache retention respects time, group and scalar limits", delegate {
-            Check(CurrentHistory.NominalRetention(1000, 1) == 60, "sixty-second hard ceiling");
-            Check(CurrentHistory.NominalRetention(40000, 1) == 30, "sample group limit");
-            Check(CurrentHistory.NominalRetention(20000, 7) == 1142857 / 20000.0, "seven-channel scalar limit");
-            Check(CurrentHistory.NominalRetention(20000, 64) == 6.25, "64-channel scalar limit");
-            Check(CurrentHistory.NominalRetention(20000, 7, 10) == 10, "short configured duration");
-            Check(CurrentHistory.NominalRetention(20000, 7, 120) == 120, "extended configured duration");
-            Check(CurrentHistory.NominalRetention(20000, 7, 600) == 150, "extended group limit");
-            Check(CurrentHistory.NominalRetention(20000, 64, 600) == 18.75, "extended scalar limit");
+            Check(SignalHistory.NominalRetention(1000, 1) == 60, "sixty-second hard ceiling");
+            Check(SignalHistory.NominalRetention(40000, 1) == 30, "sample group limit");
+            Check(SignalHistory.NominalRetention(20000, 7) == 1142857 / 20000.0, "seven-channel scalar limit");
+            Check(SignalHistory.NominalRetention(20000, 64) == 6.25, "64-channel scalar limit");
+            Check(SignalHistory.NominalRetention(20000, 7, 10) == 10, "short configured duration");
+            Check(SignalHistory.NominalRetention(20000, 7, 120) == 120, "extended configured duration");
+            Check(SignalHistory.NominalRetention(20000, 7, 600) == 150, "extended group limit");
+            Check(SignalHistory.NominalRetention(20000, 64, 600) == 18.75, "extended scalar limit");
         });
         test("selectable duration retains older samples and a chunked history wraps in order", delegate {
-            var extended = CurrentHistory.ForDuration(120);
+            var extended = SignalHistory.ForDuration(120);
             extended.Add(new[] { Sample(0, 0, 0), Sample(60, 1, 1), Sample(119, 2, 2) });
             Check(extended.Count == 3, "extended cache evicted default-duration history");
             extended.Add(new[] { Sample(121, 3, 3) });
             Check(extended.Count == 3 && extended.At(0).Index == 1 && extended.Evicted == 1, "extended time limit not applied");
 
             const int capacity = 4103, total = 13987;
-            var wrapped = new CurrentHistory(capacity, 120);
-            var samples = new CurrentSample[total];
+            var wrapped = new SignalHistory(capacity, 120);
+            var samples = new SignalSample[total];
             for (int i = 0; i < total; i++) samples[i] = Sample(i * .001, (uint)i, i);
             wrapped.Add(samples);
             var snapshot = wrapped.Snapshot();
@@ -276,7 +276,7 @@ public static class ScopePlotTests
             for (int i = 0; i < snapshot.Length; i++)
                 Check(snapshot[i].Index == i + total - capacity && wrapped.Contains(snapshot[i]), "chunk order at wrap or annotation identity changed");
 
-            var shortWindow = new CurrentHistory(10007, 1);
+            var shortWindow = new SignalHistory(10007, 1);
             shortWindow.Add(samples);
             Check(shortWindow.Count >= 1000 && shortWindow.Count <= 1001 && shortWindow.Latest == samples[total - 1].Seconds &&
                 shortWindow.At(0).Seconds >= shortWindow.Latest - 1.000000001, "recycled chunks lost short-window samples");
@@ -322,7 +322,7 @@ public static class ScopePlotTests
                 feedback.Invalidated += delegate(object sender, InvalidateEventArgs e) { feedbackAreas.Add(e.InvalidRect); };
                 for (int i = 0; i < 10; i++) { browser.UpdateReferences(null); browser.UpdateFeedback(null); }
                 Check(referenceAreas.Count == 0 && feedbackAreas.Count == 0, "idle refresh redraws unchanged CAN lists");
-                var sample = new CurrentSample { ChannelCount = 3, RawValues = new[] { float.NaN, 1.234561f, float.NaN } };
+                var sample = new SignalSample { ChannelCount = 3, RawValues = new[] { float.NaN, 1.234561f, float.NaN } };
                 browser.UpdateFeedback(sample);
                 Rectangle row = feedback.Nodes[1].Bounds;
                 Check(referenceAreas.Count == 0 && feedbackAreas.Count == 1 &&
@@ -338,13 +338,13 @@ public static class ScopePlotTests
             }
         });
         test("scope sub-millisecond line and markers use one transform at normal and enlarged sizes", delegate {
-            using (var plot = new CurrentPlot()) {
+            using (var plot = new SignalPlot()) {
                 var series = new ScopeSeries(new ScopeChannel(0), Color.FromArgb(38, 101, 212));
                 plot.Series.Add(series);
                 var samples = new[] { Sample(97.34705, 1, 0), Sample(97.3473, 2, 1), Sample(97.34755, 3, 0) };
                 plot.SetSamples(series, samples);
-                plot.View.X = new PhaseCurrentHost.PlotAxisRange(97.347, 97.3476);
-                plot.View.Y = new PhaseCurrentHost.PlotAxisRange(-.2, 1.2);
+                plot.View.X = new MotorHost.PlotAxisRange(97.347, 97.3476);
+                plot.View.Y = new MotorHost.PlotAxisRange(-.2, 1.2);
                 foreach (Size size in new[] { new Size(500, 270), new Size(1100, 570) }) {
                     plot.Size = size; Point a = Point.Empty, b = Point.Empty, c = Point.Empty;
                     Check(plot.TryGetSampleLocation(series, samples[0], out a) && plot.TryGetSampleLocation(series, samples[1], out b) &&
@@ -359,11 +359,11 @@ public static class ScopePlotTests
             }
         });
         test("scope multi-point cards toggle independently and retain an exact data corner through four drag quadrants and resize", delegate {
-            using (var plot = new CurrentPlot()) {
+            using (var plot = new SignalPlot()) {
                 plot.Size = new Size(960, 480);
                 var series = new ScopeSeries(new ScopeChannel(0), Color.Blue); plot.Series.Add(series);
                 var samples = new[] { Sample(.25, 1, .1f), Sample(.5, 2, 0), Sample(.75, 3, -.1f) };
-                plot.SetSamples(series, samples); plot.View.X = new PhaseCurrentHost.PlotAxisRange(0, 1); plot.View.Y = new PhaseCurrentHost.PlotAxisRange(-1, 1);
+                plot.SetSamples(series, samples); plot.View.X = new MotorHost.PlotAxisRange(0, 1); plot.View.Y = new MotorHost.PlotAxisRange(-1, 1);
                 Point first = Point.Empty, middle = Point.Empty;
                 Check(plot.TryGetSampleLocation(series, samples[0], out first) && plot.TryGetSampleLocation(series, samples[1], out middle), "missing point");
                 Check(plot.SelectPointAt(first) && plot.SelectPointAt(middle) && plot.Annotations.Length == 2, "multi-select replaced a card");
@@ -388,16 +388,16 @@ public static class ScopePlotTests
             }
         });
         test("scope annotations survive display decimation and expire when source history evicts the sample", delegate {
-            using (var plot = new CurrentPlot()) {
+            using (var plot = new SignalPlot()) {
                 plot.Size = new Size(800, 400);
                 var series = new ScopeSeries(new ScopeChannel(0), Color.Blue); plot.Series.Add(series);
                 var sample = Sample(.5, 1, .2f); plot.SetSamples(series, new[] { sample });
-                plot.View.X = new PhaseCurrentHost.PlotAxisRange(0, 1);
+                plot.View.X = new MotorHost.PlotAxisRange(0, 1);
                 Point at; plot.TryGetSampleLocation(series, sample, out at); plot.SelectPointAt(at);
                 bool retained = true; plot.IsSampleRetained = delegate { return retained; };
-                plot.SetSamples(series, new CurrentSample[0]);
+                plot.SetSamples(series, new SignalSample[0]);
                 Check(plot.Annotations.Length == 1, "display decimation deleted a retained point");
-                retained = false; plot.SetSamples(series, new CurrentSample[0]);
+                retained = false; plot.SetSamples(series, new SignalSample[0]);
                 Check(plot.Annotations.Length == 0, "evicted point remained");
             }
         });
@@ -407,10 +407,10 @@ public static class ScopePlotTests
                 window.Size = new Size(800, 600);
                 var a = window.Bind(new ScopeChannel(0));
                 var b = window.Bind(new ScopeChannel(1));
-                var left = new CurrentSample { Seconds = .05, Index = 1, Segment = 1, ChannelCount = 2, RawValues = new float[] { 1, 1000 } };
+                var left = new SignalSample { Seconds = .05, Index = 1, Segment = 1, ChannelCount = 2, RawValues = new float[] { 1, 1000 } };
                 window.Chart.SetSamples(a, new[] { left }); window.Chart.SetSamples(b, new[] { left });
-                window.ApplySettings(.1, true, false, new PhaseCurrentHost.PlotAxisRange(0, .1),
-                    new[] { new PhaseCurrentHost.PlotAxisRange(-2, 2), new PhaseCurrentHost.PlotAxisRange(900, 1100) }, new[] { false, false });
+                window.ApplySettings(.1, true, false, new MotorHost.PlotAxisRange(0, .1),
+                    new[] { new MotorHost.PlotAxisRange(-2, 2), new MotorHost.PlotAxisRange(900, 1100) }, new[] { false, false });
                 var first = window.Chart.LaneBounds(0); var last = window.Chart.LaneBounds(1);
                 Check(first.Left == last.Left && first.Width == last.Width && first.Bottom < last.Top && window.Chart.LaneCount == 2, "stacked X bounds mismatch");
                 Point ap, bp; Check(window.Chart.TryGetSampleLocation(a, left, out ap) && window.Chart.TryGetSampleLocation(b, left, out bp) && ap.X == bp.X && ap.Y < bp.Y, "lane projection");
@@ -431,12 +431,12 @@ public static class ScopePlotTests
                 var a = window.Bind(new ScopeChannel(0));
                 var b = window.Bind(new ScopeChannel(1));
                 var c = window.Bind(new ScopeChannel(2), 0);
-                var sample = new CurrentSample { Seconds = .2, Index = 4, Segment = 1, ChannelCount = 3, RawValues = new float[] { -2, 80, 5 } };
+                var sample = new SignalSample { Seconds = .2, Index = 4, Segment = 1, ChannelCount = 3, RawValues = new float[] { -2, 80, 5 } };
                 foreach (var series in window.Chart.Series) window.Chart.SetSamples(series, new[] { sample });
                 window.Chart.Stacked = true; window.Chart.UpdateYRanges();
                 Check(window.Chart.GroupCount == 2 && c.Lane == a.Lane && b.Lane == 1, "wrong grouping");
                 Check(a.Y.Minimum < -2 && a.Y.Maximum > 5 && c.Y.Minimum == a.Y.Minimum && b.Y.Minimum > 70, "auto Y does not union lane members");
-                window.Chart.SetYRange(a, new PhaseCurrentHost.PlotAxisRange(-10, 10), false);
+                window.Chart.SetYRange(a, new MotorHost.PlotAxisRange(-10, 10), false);
                 Check(c.Y.Minimum == -10 && !c.AutoY && b.AutoY, "manual Y not shared within lane");
                 Point ap, cp;
                 Check(window.Chart.TryGetSampleLocation(a, sample, out ap) && window.Chart.TryGetSampleLocation(c, sample, out cp) && ap.X == cp.X && ap.Y > cp.Y, "shared lane projection");
@@ -457,7 +457,7 @@ public static class ScopePlotTests
                 }) { IsBackground = true };
                 thread.Start(); Check(ready.Wait(2000), "lock worker did not start");
                 try {
-                    ReceiverStats stats; int channels; CurrentSample? last;
+                    ReceiverStats stats; int channels; SignalSample? last;
                     var watch = System.Diagnostics.Stopwatch.StartNew();
                     Check(!receiver.TryStats(out stats) && !receiver.TryPlotCatalog(out channels, out last), "UI waited for a busy cache");
                     Check(watch.ElapsedMilliseconds < 200, "nonblocking reads stalled");

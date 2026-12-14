@@ -7,7 +7,7 @@ using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     public sealed partial class CurveView : UserControl, IMessageFilter
     {
@@ -31,12 +31,12 @@ namespace PhaseCurrentHost
         double lastTime;
         int lastChannels = -1;
         ScopeChannel? dragged;
-        CurrentHistory frozen;
+        SignalHistory frozen;
         readonly MotorHost.HostSignalHistory[] hostHistory = new MotorHost.HostSignalHistory[4];
-        readonly CurrentSample[][] frozenHost = new CurrentSample[4][];
+        readonly SignalSample[][] frozenHost = new SignalSample[4][];
         readonly long[] hostRevisions = new long[4];
         bool frozenHostAllowed;
-        CurrentPlot active;
+        SignalPlot active;
         bool installed, dirty = true, restoringLayout;
         int nextNumber = 1;
         double nextCatalog;
@@ -46,13 +46,13 @@ namespace PhaseCurrentHost
         bool preparing;
         sealed class SeriesFrame
         {
-            internal CurrentPlot Chart;
+            internal SignalPlot Chart;
             internal ScopeSeries Series;
             internal double Start, End, DisplayOrigin;
             internal bool DisplayRestarted;
             internal int Pixels;
-            internal CurrentHistory Frozen;
-            internal CurrentSample[] Values;
+            internal SignalHistory Frozen;
+            internal SignalSample[] Values;
         }
         internal ContextMenuStrip LaneMenu { get; private set; }
 
@@ -145,7 +145,7 @@ namespace PhaseCurrentHost
                     BackColor = Color.FromArgb(242, 247, 252) };
                 timings.Controls.AddRange(new Control[] { receivedTotal, recordingTime, receivedSegment, cacheLimit });
                 root.Controls.Add(timings, 0, 1);
-                UpdateTiming(source.Stats(), WireProtocol.DefaultSampleRate, CurrentHistory.DefaultRetentionSeconds);
+                UpdateTiming(source.Stats(), WireProtocol.DefaultSampleRate, SignalHistory.DefaultRetentionSeconds);
             }
 
             var body = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, RowCount = 1, ColumnCount = 2 };
@@ -232,7 +232,7 @@ namespace PhaseCurrentHost
                 (stats.RecordingPath == null ? "—" : FormatElapsed(stats.RecordingSeconds)));
             double segment = Math.Max(0, (Paused ? pausedSegmentCount : stats.Samples) - segmentFirstCount) / stats.Rate;
             SetTiming(receivedSegment, "本段接收 " + FormatElapsed(segment));
-            double limit = CurrentHistory.NominalRetention(stats.Running ? stats.Rate : configuredRate, stats.Channels,
+            double limit = SignalHistory.NominalRetention(stats.Running ? stats.Rate : configuredRate, stats.Channels,
                 stats.Running ? stats.CacheSeconds : configuredCacheSeconds);
             string seconds = limit.ToString("0.##", CultureInfo.InvariantCulture) + " 秒";
             SetTiming(cacheLimit, stats.Channels == 0 ? "缓存上限 ≤" + seconds + "（待识别通道）" : "缓存上限 " + seconds);
@@ -343,7 +343,7 @@ namespace PhaseCurrentHost
                 target.BindingsChanged += RefreshNow;
                 target.Chart.ViewChanged += ViewChanged;
                 target.Chart.AutoScaleRequested += RestoreAxis;
-                target.Chart.IsSampleRetained = delegate(ScopeSeries series, CurrentSample sample) {
+                target.Chart.IsSampleRetained = delegate(ScopeSeries series, SignalSample sample) {
                     if (series.Signal.IsHostSignal)
                     {
                         int source = (int)series.Signal.Source;
@@ -387,7 +387,7 @@ namespace PhaseCurrentHost
             frameRevision++; dirty = true;
             foreach (var page in pages) foreach (var window in page.Windows) {
                 window.Chart.ClearSelections();
-                foreach (var series in window.Chart.Series) window.Chart.SetSamples(series, new CurrentSample[0]);
+                foreach (var series in window.Chart.Series) window.Chart.SetSamples(series, new SignalSample[0]);
             }
             if (wasPaused) { FreezeCurrentData(); pause.Text = "继续显示"; }
             RefreshNow();
@@ -402,11 +402,11 @@ namespace PhaseCurrentHost
 
         void FreezeCurrentData()
         {
-            frozen = new CurrentHistory(receiver.CacheSnapshot());
+            frozen = new SignalHistory(receiver.CacheSnapshot());
             frozenHostAllowed = !receiver.DisplayTime.Replay;
             double offset = HostSignalOffset + displayOrigin;
             for (int i = 1; i < hostHistory.Length; i++)
-                frozenHost[i] = hostHistory[i] == null || !frozenHostAllowed ? new CurrentSample[0] : hostHistory[i].Snapshot(offset);
+                frozenHost[i] = hostHistory[i] == null || !frozenHostAllowed ? new SignalSample[0] : hostHistory[i].Snapshot(offset);
         }
 
         public void SetPaused(bool value)
@@ -426,29 +426,29 @@ namespace PhaseCurrentHost
 
         internal void ResumeDisplay()
         {
-            CurrentSample[] latest = receiver.RestartDisplay(out segmentFirstCount);
+            SignalSample[] latest = receiver.RestartDisplay(out segmentFirstCount);
             SetTiming(receivedSegment, "本段接收 " + FormatElapsed(0));
             double hostOrigin = HostSignalOffset;
             displayOrigin = latest.Length > 0 ? latest[0].Seconds : hostOrigin > 0 ? MotorHost.HostTime.Now - hostOrigin : 0;
             displayRestarted = latest.Length > 0 || hostOrigin > 0;
             foreach (var page in pages) foreach (var window in page.Windows)
             {
-                CurrentPlot chart = window.Chart;
+                SignalPlot chart = window.Chart;
                 chart.ClearSelections(); chart.EndPan(); chart.FollowTime = true;
                 chart.View.X = new PlotAxisRange(0, chart.View.X.Span);
-                foreach (var series in chart.Series) chart.SetSamples(series, new CurrentSample[0]);
+                foreach (var series in chart.Series) chart.SetSamples(series, new SignalSample[0]);
             }
             SetPaused(false);
         }
 
-        static CurrentSample[] ProjectDisplaySamples(CurrentSample[] values, double origin, bool afterRestart)
+        static SignalSample[] ProjectDisplaySamples(SignalSample[] values, double origin, bool afterRestart)
         {
             if (!afterRestart) return values;
             int first = 0;
             while (first < values.Length && values[first].Seconds <= origin) first++;
             if (first > 0)
             {
-                var displayed = new CurrentSample[values.Length - first];
+                var displayed = new SignalSample[values.Length - first];
                 Array.Copy(values, first, displayed, 0, displayed.Length);
                 values = displayed;
             }
@@ -456,7 +456,7 @@ namespace PhaseCurrentHost
             return values;
         }
 
-        void ViewChanged(CurrentPlot plot, PlotZoomRegion region)
+        void ViewChanged(SignalPlot plot, PlotZoomRegion region)
         {
             active = plot;
             if (region != PlotZoomRegion.YAxis) {
@@ -466,7 +466,7 @@ namespace PhaseCurrentHost
             RefreshNow();
         }
 
-        void RestoreAxis(CurrentPlot plot, PlotZoomRegion region)
+        void RestoreAxis(SignalPlot plot, PlotZoomRegion region)
         {
             active = plot;
             if (region != PlotZoomRegion.YAxis) {
@@ -476,7 +476,7 @@ namespace PhaseCurrentHost
             RefreshNow();
         }
 
-        void CopyTimeAxis(CurrentPlot plot)
+        void CopyTimeAxis(SignalPlot plot)
         {
             foreach (var item in windows) {
                 item.Chart.View.X = plot.View.X;
@@ -513,7 +513,7 @@ namespace PhaseCurrentHost
         void RefreshDataCore(bool allPlots, bool background)
         {
             int channels;
-            CurrentSample? last;
+            SignalSample? last;
             if (Paused)
             {
                 last = frozen.LastSample;
@@ -538,9 +538,9 @@ namespace PhaseCurrentHost
                 if (!Paused && hostAllowed && history.Revision != hostRevisions[source] &&
                     windows.Exists(w => w.Chart.Series.Exists(s => (int)s.Signal.Source == source))) changed = true;
                 if (!Paused) hostRevisions[source] = history.Revision;
-                CurrentSample? row = null;
+                SignalSample? row = null;
                 if (hostAllowed)
-                    row = !Paused ? history.Last : frozenHost[source].Length == 0 ? (CurrentSample?)null :
+                    row = !Paused ? history.Last : frozenHost[source].Length == 0 ? (SignalSample?)null :
                         frozenHost[source][frozenHost[source].Length - 1];
                 if (row.HasValue) hostLatest[source] = row.Value.Seconds - (Paused ? 0 : hostOffset);
                 if (!updateList) continue;
@@ -572,7 +572,7 @@ namespace PhaseCurrentHost
                         hasReference = true;
                         int source = (int)key.Source;
                         var history = hostHistory[source];
-                        var referenceValues = !hostAllowed || history == null ? new CurrentSample[0] : Paused
+                        var referenceValues = !hostAllowed || history == null ? new SignalSample[0] : Paused
                             ? MotorHost.HostSignalHistory.Slice(frozenHost[source], chart.StartSeconds, chart.EndSeconds)
                             : history.Range(chart.StartSeconds, chart.EndSeconds, hostOffset);
                         referenceValues = ProjectDisplaySamples(referenceValues, 0, displayRestarted);
@@ -622,7 +622,7 @@ namespace PhaseCurrentHost
                 });
                 if (IsDisposed || Disposing) return;
                 if (revision != frameRevision) { dirty = true; return; }
-                var charts = new HashSet<CurrentPlot>();
+                var charts = new HashSet<SignalPlot>();
                 foreach (var frame in frames) {
                     if (frame.Chart.IsDisposed || !frame.Chart.Series.Contains(frame.Series)) continue;
                     frame.Chart.SetSamples(frame.Series, frame.Values); charts.Add(frame.Chart);

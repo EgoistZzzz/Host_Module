@@ -1,9 +1,8 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
-using MotorHost;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     internal sealed partial class ChannelBrowser
     {
@@ -82,9 +81,9 @@ namespace PhaseCurrentHost
             ApplyDisplayScale(DisplayLayout.DpiFor(this));
             return signals;
         }
-        internal void UpdateReferences(CurrentSample? sample) { UpdateSignalValues(references, referenceValues, sample, HostLabelLeft); }
-        internal void UpdateFeedback(CurrentSample? sample) { UpdateSignalValues(feedback, feedbackValues, sample, HostLabelLeft); }
-        internal void UpdateMeter(CurrentSample? sample) { UpdateSignalValues(meter, meterValues, sample, HostLabelLeft); }
+        internal void UpdateReferences(SignalSample? sample) { UpdateSignalValues(references, referenceValues, sample, HostLabelLeft); }
+        internal void UpdateFeedback(SignalSample? sample) { UpdateSignalValues(feedback, feedbackValues, sample, HostLabelLeft); }
+        internal void UpdateMeter(SignalSample? sample) { UpdateSignalValues(meter, meterValues, sample, HostLabelLeft); }
 
         void DrawHostValue(SignalTree signals, DrawTreeNodeEventArgs e, string[] values)
         {

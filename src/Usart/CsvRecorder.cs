@@ -5,18 +5,18 @@ using System.IO;
 using System.Text;
 using System.Threading;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     internal sealed class CsvRecorder : IUsartRecorder
     {
         const int BatchSize = 256;
-        readonly BlockingCollection<CurrentSample[]> queue = new BlockingCollection<CurrentSample[]>(512);
+        readonly BlockingCollection<SignalSample[]> queue = new BlockingCollection<SignalSample[]>(512);
         readonly FileStream stream;
         readonly Thread thread;
         readonly string context;
         readonly bool timer;
         readonly DateTime started = DateTime.Now;
-        CurrentSample[] pending = new CurrentSample[BatchSize];
+        SignalSample[] pending = new SignalSample[BatchSize];
         int pendingCount;
         long written, dropped;
         volatile string error;
@@ -39,15 +39,15 @@ namespace PhaseCurrentHost
         }
 
         // The receiver owns the current batch until it detaches this recorder.
-        internal void Add(CurrentSample[] samples)
+        internal void Add(SignalSample[] samples)
         {
             if (error != null) { Interlocked.Add(ref dropped, samples.Length); return; }
-            foreach (CurrentSample sample in samples)
+            foreach (SignalSample sample in samples)
             {
                 pending[pendingCount++] = sample;
                 if (pendingCount != BatchSize) continue;
                 if (!queue.TryAdd(pending)) Interlocked.Add(ref dropped, pendingCount);
-                else pending = new CurrentSample[BatchSize];
+                else pending = new SignalSample[BatchSize];
                 pendingCount = 0;
             }
         }
@@ -62,14 +62,14 @@ namespace PhaseCurrentHost
                 using (var writer = new StreamWriter(stream, new UTF8Encoding(true), 65536))
                 {
                     CsvData.Header(writer, WireProtocol.MaxChannels, timer, true);
-                    foreach (CurrentSample[] batch in queue.GetConsumingEnumerable())
+                    foreach (SignalSample[] batch in queue.GetConsumingEnumerable())
                     {
                         int i = 0;
                         try
                         {
                             for (; i < batch.Length; i++)
                             {
-                                CurrentSample sample = batch[i];
+                                SignalSample sample = batch[i];
                                 if (rows == 0)
                                 {
                                     origin = sample.Seconds - sample.TimeCorrection;
@@ -93,7 +93,7 @@ namespace PhaseCurrentHost
             catch (Exception ex) { error = ex.Message; }
             finally
             {
-                CurrentSample[] batch;
+                SignalSample[] batch;
                 while (queue.TryTake(out batch)) Interlocked.Add(ref dropped, batch.Length);
             }
         }
@@ -109,7 +109,7 @@ namespace PhaseCurrentHost
             }
             queue.CompleteAdding();
             thread.Join();
-            CurrentSample[] batch;
+            SignalSample[] batch;
             while (queue.TryTake(out batch)) Interlocked.Add(ref dropped, batch.Length);
 
             string metadata = PathName + ".meta.txt", temporary = metadata + ".partial";

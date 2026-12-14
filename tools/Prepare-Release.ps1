@@ -27,7 +27,7 @@ $cargoPath=Find-HostRustTool 'cargo'
 $metadataArguments = @('metadata','--locked','--format-version','1','--filter-platform','x86_64-pc-windows-msvc','--manifest-path',(Join-Path $projectRoot 'native/Cargo.toml'))
 if ($Offline) { $metadataArguments += '--offline' }
 $metadataText = & $cargoPath @metadataArguments
-if ($LASTEXITCODE -ne 0) { throw 'Dependency metadata unavailable. Run BuildNative.ps1 to restore/build the locked dependencies first.' }
+if ($LASTEXITCODE -ne 0) { throw 'Dependency metadata unavailable. Run tools/BuildNative.ps1 to restore/build the locked dependencies first.' }
 $metadata = ($metadataText -join "`n") | ConvertFrom-Json
 $rootPackage = @($metadata.packages | Where-Object name -eq 'dslogic-bridge')[0]
 if ($null -eq $rootPackage) { throw 'Bridge package missing from metadata' }

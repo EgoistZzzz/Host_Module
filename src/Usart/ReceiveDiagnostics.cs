@@ -5,7 +5,7 @@ using System.IO;
 using System.Text;
 using System.Threading;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     public sealed class RawBytePreview
     {

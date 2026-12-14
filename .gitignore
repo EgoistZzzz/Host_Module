@@ -1,5 +1,7 @@
 # Generated binaries and build trees
 *.exe
+/HostUiTests.exe.config
+/MotorHost.exe~RF*.TMP
 *.dll
 *.pdb
 *.obj

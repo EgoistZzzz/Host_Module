@@ -8,7 +8,7 @@ $destination = Join-Path $projectRoot 'dist'
 $archivePath = Join-Path $destination 'Host_Module-source.zip'
 if ((Test-Path -LiteralPath $archivePath) -and -not $Force) { throw 'Source ZIP exists. Use -Force to replace the generated package.' }
 $paths = New-Object 'System.Collections.Generic.SortedSet[string]' ([StringComparer]::Ordinal)
-foreach ($name in @('.gitignore','.gitattributes','.editorconfig','README.md','CONTRIBUTING.md','THIRD_PARTY_NOTICES.md','AGENTS.md','PROJECT_MEMORY.md','Build.ps1','BuildAll.ps1','BuildNative.ps1','Build.cmd','Start.cmd','app.manifest','MotorHost.exe.config')) {
+foreach ($name in @('.gitignore','.gitattributes','.editorconfig','README.md','CONTRIBUTING.md','THIRD_PARTY_NOTICES.md','AGENTS.md','PROJECT_MEMORY.md','tools/Build.ps1','tools/BuildAll.ps1','tools/BuildNative.ps1','Build.cmd','Start.cmd','app.manifest','MotorHost.exe.config')) {
     if (-not (Test-Path -LiteralPath (Join-Path $projectRoot $name))) { throw ('Required input missing: ' + $name) }; $null = $paths.Add($name)
 }
 foreach ($name in @('LICENSE','LICENSE.md','LICENSE.txt','COPYING','NOTICE')) { if (Test-Path -LiteralPath (Join-Path $projectRoot $name)) { $null = $paths.Add($name) } }
@@ -16,7 +16,7 @@ $rules = @{
     'src' = '\.cs$'
     '.github' = '\.(yml|yaml|md)$'
     'native' = '(^|/)(Cargo\.toml|Cargo\.lock|REFERENCE\.md|LICENSE[^/]*|COPYING[^/]*)$|\.rs$'
-    'tests' = '(^tests/[^/]+\.(cs|py)$)|(^tests/USART/[^/]+\.cs$)|(^tests/data/[^/]+$)'
+    'tests' = '(^tests/[^/]+\.(cs|py)$)|(^tests/(CAN|USART|UI)/[^/]+\.cs$)|(^tests/data/[^/]+$)'
     'docs' = '^docs/[^/]+\.md$'
     'tools' = '^tools/[^/]+\.ps1$'
 }

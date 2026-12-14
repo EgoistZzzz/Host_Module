@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     public static class FrameLayout
     {
@@ -14,15 +14,14 @@ namespace PhaseCurrentHost
 
     }
 
-    public sealed class CurrentBlock
+    public sealed class SampleBlock
     {
         public uint FirstIndex;
-        public int Version = WireProtocol.NoWireVersion;
         public bool BreakBefore;
         public readonly int ChannelCount;
         public readonly float[] Values;
         public int SampleCount { get { return Values.Length / ChannelCount; } }
-        public CurrentBlock(int count = 32, int channels = 3)
+        public SampleBlock(int count = 32, int channels = 3)
         { ChannelCount = channels; Values = new float[count * channels]; }
     }
 
@@ -30,19 +29,17 @@ namespace PhaseCurrentHost
     {
         public const int DefaultBaudRate = 12000000, MaximumBaudRate = 15000000;
         public const double DefaultSampleRate = 20000;
-        public const int NoWireVersion = -1, MaxChannels = 64;
+        public const int MaxChannels = 64;
         public const int MaxFrameBytes = (MaxChannels + 1) * 4;
         public const string Description = "JustFloat: 1..64 little-endian float32 channels, frame tail 00 00 80 7F. One sample per frame.";
         static readonly byte[] Tail = { 0, 0, 0x80, 0x7F };
 
         public static bool Finite(float f) { return !float.IsNaN(f) && !float.IsInfinity(f); }
         public static double MinimumBytesPerSecond(double rate) { return 8 * rate; }
-        public static void ValidateLink(int baud, double rate)
+        public static void ValidateBaud(int baud)
         {
             if (baud < 1200 || baud > MaximumBaudRate)
                 throw new ArgumentException("波特率范围为 1200..15000000，请与板端实际发送速率一致。");
-            if (double.IsNaN(rate) || double.IsInfinity(rate) || rate < 1 || rate > 1000000)
-                throw new ArgumentException("名义采样率范围为 1..1000000 组/s。");
         }
         internal static void CheckRecordingProtocol(string path)
         {
@@ -57,7 +54,7 @@ namespace PhaseCurrentHost
                         throw new InvalidDataException("这份录波使用旧串口协议。当前上位机读取 JustFloat 录波。");
         }
 
-        internal static void WriteFrame(BinaryWriter writer, CurrentSample sample)
+        internal static void WriteFrame(BinaryWriter writer, SignalSample sample)
         {
             for (int channel = 0; channel < sample.Channels; channel++)
             {
@@ -104,7 +101,7 @@ namespace PhaseCurrentHost
         public double ExpectedBytesPerSecond(double nominalRate)
         { return Channels == 0 ? 0 : nominalRate * (Channels + 1) * 4; }
 
-        public void Feed(byte[] bytes, int offset, int length, Action<CurrentBlock> accept)
+        public void Feed(byte[] bytes, int offset, int length, Action<SampleBlock> accept)
         {
             if (bytes == null || offset < 0 || length < 0 || offset > bytes.Length - length) throw new ArgumentException("Invalid byte range");
             Bytes += length;
@@ -118,12 +115,12 @@ namespace PhaseCurrentHost
             }
         }
 
-        public void Flush(Action<CurrentBlock> accept, bool final = false)
+        public void Complete()
         {
-            if (final && count != 0) Reject("数据结束时存在未完成的 JustFloat 帧。");
+            if (count != 0) Reject("数据结束时存在未完成的 JustFloat 帧。");
         }
 
-        void FinishFrame(Action<CurrentBlock> accept)
+        void FinishFrame(Action<SampleBlock> accept)
         {
             int payload = count - 4;
             if (oversized || payload < 4 || payload % 4 != 0)
@@ -132,7 +129,7 @@ namespace PhaseCurrentHost
                 return;
             }
             int channels = payload / 4;
-            var block = new CurrentBlock(1, channels) { FirstIndex = nextIndex++, BreakBefore = breakBefore };
+            var block = new SampleBlock(1, channels) { FirstIndex = nextIndex++, BreakBefore = breakBefore };
             for (int i = 0; i < channels; i++)
             {
                 int p = i * 4;

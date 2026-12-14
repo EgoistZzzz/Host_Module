@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     public sealed partial class UsartView
     {
@@ -166,7 +166,7 @@ namespace PhaseCurrentHost
             try
             {
                 Task<string> save = Task.Run(delegate {
-                    CurrentSample[] data = Receiver.CacheSnapshot();
+                    SignalSample[] data = Receiver.CacheSnapshot();
                     if (data.Length == 0) return null;
                     string file = StagedUsartCapture.NewPath(StagingDirectory, false);
                     StagedUsartCapture.SaveSnapshot(file, data);

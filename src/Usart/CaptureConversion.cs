@@ -3,7 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     internal static class CaptureConversion
     {
@@ -73,7 +73,7 @@ namespace PhaseCurrentHost
             if (samples == 0) throw new InvalidDataException("CSV 文件中没有采样数据。");
 
             var layout = WriteMatLayout(writer, samples, channels);
-            var batch = new CurrentSample[2048];
+            var batch = new SignalSample[2048];
             int count = 0, offset = 0;
             foreach (var sample in StagedUsartCapture.ReadSnapshot(input, false))
             {
@@ -134,7 +134,7 @@ namespace PhaseCurrentHost
             return data;
         }
 
-        static void WriteMatBatch(BinaryWriter writer, MatLayout layout, CurrentSample[] batch, int channels, int offset, int count)
+        static void WriteMatBatch(BinaryWriter writer, MatLayout layout, SignalSample[] batch, int channels, int offset, int count)
         {
             writer.BaseStream.Position = layout.Time + 8L * offset;
             for (int i = 0; i < count; i++) writer.Write(batch[i].Seconds);

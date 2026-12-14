@@ -17,7 +17,7 @@ jobs:
       - name: Build and test application and bridge
         shell: powershell
         run: |
-          & ./BuildAll.ps1 -Test -Package
+          & ./tools/BuildAll.ps1 -Test -Package
       - name: Save portable package for review
         uses: actions/upload-artifact@v7
         with:

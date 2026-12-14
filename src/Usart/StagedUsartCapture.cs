@@ -4,7 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     internal static class StagedUsartCapture
     {
@@ -51,7 +51,7 @@ namespace PhaseCurrentHost
             File.Delete(path + ".meta.txt");
         }
 
-        internal static void SaveSnapshot(string path, CurrentSample[] samples)
+        internal static void SaveSnapshot(string path, SignalSample[] samples)
         {
             string partial = path + ".partial";
             try
@@ -87,7 +87,7 @@ namespace PhaseCurrentHost
             catch { File.Delete(output); throw; }
         }
 
-        internal static IEnumerable<CurrentSample> ReadSnapshot(string path, bool rebase = true)
+        internal static IEnumerable<SignalSample> ReadSnapshot(string path, bool rebase = true)
         {
             using (var reader = File.OpenText(path))
             {
@@ -120,8 +120,8 @@ namespace PhaseCurrentHost
                     for (int i = 0; i < count; i++)
                         if (!float.TryParse(row[firstChannel + i], NumberStyles.Float, culture, out values[i]))
                             throw new InvalidDataException("USART CSV含无效通道值。");
-                    yield return new CurrentSample { Seconds = time - start, SegmentSeconds = time - start,
-                        Index = index++, Version = WireProtocol.NoWireVersion,
+                    yield return new SignalSample { Seconds = time - start, SegmentSeconds = time - start,
+                        Index = index++,
                         ChannelCount = count, RawValues = values, BreakBefore = gapColumn >= 0 && row[gapColumn] == "1" };
                 }
             }

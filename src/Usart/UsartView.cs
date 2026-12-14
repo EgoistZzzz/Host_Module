@@ -8,7 +8,7 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     public sealed partial class UsartView : UserControl
     {
@@ -42,26 +42,6 @@ namespace PhaseCurrentHost
         readonly Label modeNote = new Label { AutoSize = true, MaximumSize = new Size(232, 0), ForeColor = Color.FromArgb(100, 115, 135), Margin = new Padding(0, 16, 0, 0) };
         readonly NumericUpDown sampleRate = new NumericUpDown { Minimum = 1, Maximum = 1000000, Value = (decimal)WireProtocol.DefaultSampleRate, Width = 92, ThousandsSeparator = true };
         readonly Button connect = new MotorHost.UiButton { Text = "连接", Name = "UsartConnect" }, record = new MotorHost.UiButton { Name = "UsartRecord", Text = "开始录波" }, refresh = new MotorHost.UiButton { Text = "刷新" };
-        internal sealed class ConnectionStrip : FlowLayoutPanel
-        {
-            internal event Action<int> RowsMeasured;
-            bool measurePending;
-            protected override void OnLayout(LayoutEventArgs e)
-            {
-                base.OnLayout(e);
-                if (measurePending || RowsMeasured == null || !IsHandleCreated || !Visible) return;
-                // The parent table is still arranging its rows during this callback.
-                measurePending = true;
-                BeginInvoke(new MethodInvoker(delegate {
-                    measurePending = false;
-                    if (IsDisposed || !Visible || ClientSize.Width < 1) return;
-                    int bottom = 0;
-                    foreach (Control item in Controls)
-                        if (item.Visible) bottom = Math.Max(bottom, item.Bottom + item.Margin.Bottom);
-                    if (bottom > 0) RowsMeasured(bottom + Padding.Bottom);
-                }));
-            }
-        }
         internal ConnectionStrip ConnectionBar { get; private set; }
         readonly Label captureClock = new Label { AutoSize = true, Margin = new Padding(8, 8, 0, 0) };
         readonly Label status = new Label(), recordStatus = new Label();
@@ -75,7 +55,7 @@ namespace PhaseCurrentHost
         readonly CheckBox freezeTable = new CheckBox { Text = "冻结数据表", AutoSize = true };
         readonly Timer timer = new Timer { Interval = 33 };
         readonly Stopwatch clock = Stopwatch.StartNew();
-        CurrentSample[] rows = new CurrentSample[0];
+        SignalSample[] rows = new SignalSample[0];
         double lastStats, previousTime;
         long previousBytes, previousSamples;
         bool busy, closing;
@@ -95,21 +75,21 @@ namespace PhaseCurrentHost
             var top = new ConnectionStrip { Name = "UsartConnectionBar",
                 Dock = DockStyle.Fill, WrapContents = true, Padding = Padding.Empty, Margin = Padding.Empty, BackColor = Color.White };
             ConnectionBar = top;
-            SetupChoice(source, 160, new object[] { "真实串口", "DSLogic 实时 USB", "DSLogic 文件 DSL", "原始 BIN 回放", "模拟演示" }); source.Name = "DataSource"; top.Controls.Add(FlowChoice(source));
+            SetupChoice(source, 160, new object[] { "真实串口", "DSLogic 实时 USB", "DSLogic 文件 DSL", "原始 BIN 回放", "模拟演示" }); source.Name = "DataSource"; top.Controls.Add(ConnectionStrip.FlowChoice(source));
             ports.Name = "UsartPort"; baud.Name = "UsartBaud"; sampleRate.Name = "UsartSampleRate"; logicChannel.Name = "UsartLogicChannel";
             ports.Width = 112; ports.DropDownStyle = ComboBoxStyle.DropDown;
-            var portField = MotorHost.MainForm.EditableChoice(ports); SizeField(portField, 112); serialOptions.Controls.Add(portField); top.Controls.Add(serialOptions);
+            var portField = MotorHost.MainForm.EditableChoice(ports); ConnectionStrip.SizeField(portField, 112); serialOptions.Controls.Add(portField); top.Controls.Add(serialOptions);
             CurveView.AddButton(serialOptions, refresh); refresh.Click += delegate { RefreshPorts(); };
             top.Controls.Add(commonOptions);
             SetupChoice(baud, 124, new object[] { "115200", "460800", "700000", "921600", "1000000", "1152000", "1200000", "2000000", "2500000", "3000000", "4000000", "6000000", "8000000", "10000000", "12000000", "15000000" }); baud.DropDownStyle = ComboBoxStyle.DropDown; baud.Text = WireProtocol.DefaultBaudRate.ToString(CultureInfo.InvariantCulture); baudField = AddField(commonOptions, "波特率", baud);
             sampleRate.Width = 124; sampleRateField = AddField(commonOptions, "采样组/s", sampleRate);
             logicChannelLabel.Text = "通道"; AlignConnectionLabel(logicChannelLabel, Font); logicChannelLabel.Margin = new Padding(2, 0, 2, 0); logicOptions.Controls.Add(logicChannelLabel);
             logicChannel.AccessibleName = "DSLogic 逻辑通道 D0～D15";
-            logicChannel.Width = 64; logicChannelField = MotorHost.MainForm.NumberField(logicChannel); SizeField(logicChannelField, 64); logicChannelField.Margin = new Padding(2, 2, 2, 2); logicOptions.Controls.Add(logicChannelField);
+            logicChannel.Width = 64; logicChannelField = MotorHost.MainForm.NumberField(logicChannel); ConnectionStrip.SizeField(logicChannelField, 64); logicChannelField.Margin = new Padding(2, 2, 2, 2); logicOptions.Controls.Add(logicChannelField);
             logicRateLabel.Text = "采样率 (MS/s)"; AlignConnectionLabel(logicRateLabel, Font); logicRateLabel.Margin = new Padding(2, 0, 2, 0); logicOptions.Controls.Add(logicRateLabel);
             logicInvert.Margin = new Padding(3, 7, 2, 0);
             SetupChoice(logicRate, 72, new object[] { "100", "250", "500" }); logicRate.Name = "LogicSampleRate"; logicRate.AccessibleName = "DSLogic 逻辑采样率 MS/s";
-            var rateField = FlowChoice(logicRate); rateField.Margin = new Padding(2, 2, 2, 2); logicOptions.Controls.Add(rateField); logicOptions.Controls.Add(logicInvert); logicOptions.Controls.Add(captureClock); top.Controls.Add(logicOptions);
+            var rateField = ConnectionStrip.FlowChoice(logicRate); rateField.Margin = new Padding(2, 2, 2, 2); logicOptions.Controls.Add(rateField); logicOptions.Controls.Add(logicInvert); logicOptions.Controls.Add(captureClock); top.Controls.Add(logicOptions);
             source.SelectedIndexChanged += delegate { TickUi(); };
             CurveView.AddButton(top, connect); connect.BackColor = MotorHost.UiTheme.Accent; connect.ForeColor = Color.White;
             connect.Click += async delegate {
@@ -148,14 +128,7 @@ namespace PhaseCurrentHost
             int width = input.Width;
             var combo = input as ComboBox; var number = input as NumericUpDown;
             Control field = combo != null ? MotorHost.MainForm.EditableChoice(combo) : number != null ? MotorHost.MainForm.NumberField(number) : input;
-            SizeField(field, width); group.Controls.Add(field); bar.Controls.Add(group); return group;
-        }
-        internal static void SizeField(Control field, int width, int dpi = 96)
-        {
-            field.Dock = DockStyle.None;
-            field.Size = new Size(MotorHost.DisplayLayout.Pixels(width, dpi), MotorHost.DisplayLayout.Pixels(30, dpi));
-            field.Margin = new Padding(MotorHost.DisplayLayout.Pixels(3, dpi), MotorHost.DisplayLayout.Pixels(2, dpi),
-                MotorHost.DisplayLayout.Pixels(5, dpi), MotorHost.DisplayLayout.Pixels(2, dpi));
+            ConnectionStrip.SizeField(field, width); group.Controls.Add(field); bar.Controls.Add(group); return group;
         }
         static void AlignConnectionLabel(Label label, Font font, int dpi = 96)
         {
@@ -165,13 +138,6 @@ namespace PhaseCurrentHost
                 MotorHost.DisplayLayout.Pixels(2, dpi);
             label.Margin = new Padding(MotorHost.DisplayLayout.Pixels(6, dpi), 0, MotorHost.DisplayLayout.Pixels(3, dpi), 0);
             label.TextAlign = ContentAlignment.MiddleLeft;
-        }
-        internal static Panel FlowChoice(ComboBox box)
-        {
-            int width = box.Width;
-            Panel panel = MotorHost.MainForm.Choice(box);
-            SizeField(panel, width);
-            return panel;
         }
         static Label Heading(string text) { return new Label { Text = text, AutoSize = true, Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold), Margin = new Padding(0, 3, 0, 8) }; }
         static void SetupChoice(ComboBox box, int width, object[] values) { box.DropDownStyle = ComboBoxStyle.DropDownList; box.Width = width; box.Items.AddRange(values); box.SelectedIndex = 0; }
@@ -238,7 +204,6 @@ namespace PhaseCurrentHost
             catch (Exception ex) { ShowError(ex); }
         }
         public void StartDemo() { source.SelectedIndex = (int)InputSource.Demo; ConnectSelected(); }
-        public void StartDslogicTest() { source.SelectedIndex = (int)InputSource.LogicUsb; baud.Text = WireProtocol.DefaultBaudRate.ToString(CultureInfo.InvariantCulture); logicRate.SelectedIndex = 0; logicChannel.Value = 4; ConnectSelected(); }
         public void StartDslogicFileTest(string file) {
             // 此入口仅用于仓库中的历史 10M 合成 DSL 冒烟样例；正常连接使用界面选择的 12M。
             source.SelectedIndex = (int)InputSource.LogicFile; baud.Text = "10000000"; logicChannel.Value = 0; logicRate.SelectedIndex = 0;
@@ -262,7 +227,7 @@ namespace PhaseCurrentHost
         void ResetSourceDisplay()
         {
             Curves.NewSource();
-            rows = new CurrentSample[0];
+            rows = new SignalSample[0];
             table.RowCount = 0;
             previousBytes = previousSamples = 0;
             previousTime = clock.Elapsed.TotalSeconds;
@@ -386,17 +351,15 @@ namespace PhaseCurrentHost
             status.Text = s.Bytes > 0 && s.Blocks == 0 ? s.Diagnosis + "  |  " + kb.ToString("F1") + " kB/s  |  请查看“原始接收 / 诊断”" :
                 s.State + "  |  " + kb.ToString("F1") + " kB/s · " + hz.ToString("F0") + " 组/s  |  " + age + "  |  无效帧 " + s.InvalidPayloads + (s.Recording ? "  |  ● 录波中" : "") + " · 只接收";
             if (tabs.SelectedIndex == 1 && !freezeTable.Checked)
-            { rows = Receiver.Recent(512); table.RowCount = rows.Length; table.Invalidate(); if (rows.Length > 0 && tabs.SelectedIndex == 1) table.FirstDisplayedScrollingRowIndex = Math.Max(0, rows.Length - Math.Max(1, table.DisplayedRowCount(false))); }
+            {
+                rows = Receiver.Recent(512);
+                table.RowCount = rows.Length;
+                table.Invalidate();
+                if (rows.Length > 0)
+                    table.FirstDisplayedScrollingRowIndex = Math.Max(0, rows.Length - Math.Max(1, table.DisplayedRowCount(false)));
+            }
         }
-        public void ShowDataTab() { tabs.SelectedIndex = 1; TickUi(); }
         public void ShowCurveTab() { tabs.SelectedIndex = 0; }
-        public void ShowDiagnosticTab() { tabs.SelectedIndex = 3; lastStats = -1; TickUi(); }
-        public void SaveScreenshot(string path)
-        {
-
-            PerformLayout();
-            using (var b = new Bitmap(Width, Height)) { DrawToBitmap(b, new Rectangle(Point.Empty, Size)); b.Save(path, System.Drawing.Imaging.ImageFormat.Png); }
-        }
         void Log(string message)
         { if (logs.TextLength > 60000) logs.Text = logs.Text.Substring(logs.TextLength - 30000); logs.AppendText(DateTime.Now.ToString("HH:mm:ss.fff") + "  " + message + Environment.NewLine); }
         void ShowError(Exception ex) { Log("错误：" + ex.Message); MessageBox.Show(FindForm(), ex.Message, "USART 上位机"); }
@@ -423,7 +386,6 @@ namespace PhaseCurrentHost
         }
         public bool UsesSerialPort(string port)
         { return Receiver.Stats().Running && SourceKind == InputSource.Serial && string.Equals(ports.Text.Trim(), port.Trim(), StringComparison.OrdinalIgnoreCase); }
-        public string CurrentSerialPort { get { return ports.Text.Trim(); } }
         public void ShowRecordingTab() { tabs.SelectedIndex = 4; lastStats = -1; TickUi(); }
         protected override void Dispose(bool disposing)
         { if (disposing) { timer.Dispose(); Receiver.Dispose(); captureSettingsPopup.Dispose(); if (ConnectionBar != null && !ConnectionBar.IsDisposed) ConnectionBar.Dispose(); } base.Dispose(disposing); }

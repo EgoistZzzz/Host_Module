@@ -1,7 +1,6 @@
 using System;
-using MotorHost;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     public sealed partial class UsartView
     {
@@ -37,7 +36,7 @@ namespace PhaseCurrentHost
             ports.Text = s.Text("usart.port", ports.Text);
             int speed = s.Int("usart.baud", WireProtocol.DefaultBaudRate, 1200, WireProtocol.MaximumBaudRate); baud.Text = speed.ToString();
             sampleRate.Value = s.Int("usart.sample", (int)sampleRate.Value, (int)sampleRate.Minimum, (int)sampleRate.Maximum);
-            cacheSeconds.Value = s.Int("usart.cacheSeconds", CurrentHistory.DefaultRetentionSeconds, (int)cacheSeconds.Minimum, (int)cacheSeconds.Maximum);
+            cacheSeconds.Value = s.Int("usart.cacheSeconds", SignalHistory.DefaultRetentionSeconds, (int)cacheSeconds.Minimum, (int)cacheSeconds.Maximum);
             logicChannel.Value = s.Int("usart.logicChannel", (int)logicChannel.Value, 0, 15);
             logicRate.SelectedIndex = s.Int("usart.logicRate", logicRate.SelectedIndex, 0, logicRate.Items.Count - 1);
             logicInvert.Checked = s.Bool("usart.invert", logicInvert.Checked);
@@ -45,7 +44,7 @@ namespace PhaseCurrentHost
             timing.Channel = s.Int("timer.channel", timing.Channel, 0, 63);
             timing.ClockHz = s.Number("timer.clock", timing.ClockHz, 1, 2000000000);
             timing.MaxCount = s.Int("timer.max", timing.MaxCount, 1, 16777215); timing.CountDown = s.Bool("timer.down", timing.CountDown);
-            try { timing.Validate((double)sampleRate.Value); timeSettings = timing; } catch (ArgumentException) { }
+            try { timing.Validate((double)sampleRate.Value); timeSettings = timing; } catch (ArgumentException ex) { Log("TIMER 校正配置无效，使用默认设置。" + ex.Message); }
             liveBaudSettings = ReadBaud(s, "baud.live.", liveBaudSettings, speed);
             fileBaudSettings = ReadBaud(s, "baud.file.", fileBaudSettings, speed);
             freezeTable.Checked = s.Bool("usart.freeze", freezeTable.Checked);

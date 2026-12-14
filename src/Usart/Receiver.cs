@@ -6,7 +6,7 @@ using System.IO;
 using System.IO.Ports;
 using System.Threading;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     public sealed class ReceiverStats
     {
@@ -108,10 +108,10 @@ namespace PhaseCurrentHost
         bool automaticLogging = true, diagnosticsEligible;
         volatile MotorHost.ScopeTimeAnchor displayTime = new MotorHost.ScopeTimeAnchor(false);
         internal MotorHost.ScopeTimeAnchor DisplayTime { get { return displayTime; } }
-        CurrentHistory history = new CurrentHistory();
+        SignalHistory history = new SignalHistory();
         // 当前固件不发中低频帧；等第一帧到达后再分配对应缓存。
         StreamParser parser = new StreamParser();
-        SequenceTracker sequence = new SequenceTracker(WireProtocol.DefaultSampleRate);
+        SampleTimeline timeline = new SampleTimeline(WireProtocol.DefaultSampleRate);
         TimerTimeSettings timerSettings = new TimerTimeSettings();
         internal TimerTimeSettings ActiveTimerSettings { get { lock (gate) return timerSettings.Copy(); } }
         readonly Stopwatch watch = Stopwatch.StartNew();
@@ -134,10 +134,10 @@ namespace PhaseCurrentHost
         string logicTransport;
         string logicLevel;
         public void Start(string port, int baud, double nominalRate, bool demo, string replayPath, TimerTimeSettings timer = null,
-            int cacheSeconds = CurrentHistory.DefaultRetentionSeconds)
+            int cacheSeconds = SignalHistory.DefaultRetentionSeconds)
         { StartCore(port, baud, nominalRate, demo, replayPath, null, timer ?? (replayPath == null ? null : TimerTimeSettings.ReadRecording(replayPath)), cacheSeconds); }
         public void StartDslogic(DslogicSettings settings, double nominalRate, TimerTimeSettings timer = null,
-            int cacheSeconds = CurrentHistory.DefaultRetentionSeconds)
+            int cacheSeconds = SignalHistory.DefaultRetentionSeconds)
         {
             if (settings == null) throw new ArgumentNullException("settings");
             var copy = settings.Copy();
@@ -145,7 +145,7 @@ namespace PhaseCurrentHost
             copy.Validate();
             StartCore("", copy.Baud, nominalRate, false, null, copy, timer, cacheSeconds);
         }
-        internal void StartCapturePreview(string path, double nominalRate, int cacheSeconds = CurrentHistory.DefaultRetentionSeconds)
+        internal void StartCapturePreview(string path, double nominalRate, int cacheSeconds = SignalHistory.DefaultRetentionSeconds)
         {
             StartCore("", WireProtocol.DefaultBaudRate, nominalRate, false, path, null,
                 TimerTimeSettings.ReadRecording(path), cacheSeconds, true);
@@ -155,15 +155,15 @@ namespace PhaseCurrentHost
             TimerTimeSettings timer, int cacheSeconds, bool fastReplay = false)
         {
             if (replayPath != null) WireProtocol.CheckRecordingProtocol(replayPath);
-            if (replayPath == null && (logic == null || logic.CaptureFile == null)) WireProtocol.ValidateLink(baud, nominalRate);
+            if (replayPath == null && (logic == null || logic.CaptureFile == null)) WireProtocol.ValidateBaud(baud);
             lock (gate)
             {
                 if (running || thread != null && thread.IsAlive) throw new InvalidOperationException("接收线程尚未结束。");
                 if (recorder != null) throw new InvalidOperationException("请先结束当前记录。");
                 var configuredTime = (timer ?? new TimerTimeSettings()).Copy();
-                var configuredSequence = new SequenceTracker(nominalRate, configuredTime);
-                var configuredHistory = CurrentHistory.ForDuration(cacheSeconds);
-                timerSettings = configuredTime; sequence = configuredSequence; rate = nominalRate; parser = new StreamParser();
+                var configuredTimeline = new SampleTimeline(nominalRate, configuredTime);
+                var configuredHistory = SignalHistory.ForDuration(cacheSeconds);
+                timerSettings = configuredTime; timeline = configuredTimeline; rate = nominalRate; parser = new StreamParser();
                 history = configuredHistory;
                 selectedBaud = baud; started = watch.Elapsed.TotalSeconds; duration = 0;
                 lastValid = double.NegativeInfinity; error = null; stop = false; running = true; state = "正在连接…";
@@ -188,16 +188,15 @@ namespace PhaseCurrentHost
                 if (diagnostics != null) diagnostics.Observe(StatsUnsafe(), watch.Elapsed.TotalSeconds, parser.Blocks == 0 ? preview.Text() : "");
             }
         }
-        void AcceptBlock(CurrentBlock b)
+        void AcceptBlock(SampleBlock b)
         {
-            var values = sequence.Decode(b);
+            var values = timeline.Decode(b);
             history.Add(values); lastValid = watch.Elapsed.TotalSeconds;
             var csv = recorder as CsvRecorder;
             if (csv != null) csv.Add(values);
             if (!displayTime.Anchored && values.Length > 0)
                 displayTime = new MotorHost.ScopeTimeAnchor(replaying, MotorHost.HostTime.Now, values[values.Length - 1].Seconds);
         }
-        void FlushPending(bool final = false) { lock (gate) parser.Flush(AcceptBlock, final); }
         void Run(string port, int baud, bool demo, string replay, DslogicSettings logic, bool fastReplay)
         {
             try
@@ -279,7 +278,14 @@ namespace PhaseCurrentHost
                         serial.ReadBufferSize = 1024 * 1024; serial.ReadTimeout = 100; serial.Open();
                         InitDiagnostics();
                         SetState("串口接收中"); var b = new byte[16384];
-                        try { while (!stop) { try { int n = serial.Read(b, 0, b.Length); if (n > 0) Feed(b, n); } catch (TimeoutException) { FlushPending(); } } }
+                        try {
+                            while (!stop) {
+                                int n;
+                                try { n = serial.Read(b, 0, b.Length); }
+                                catch (TimeoutException) { continue; } // A partial frame may span read timeouts.
+                                if (n > 0) Feed(b, n);
+                            }
+                        }
                         finally { serial.ErrorReceived -= onError; }
                     }
                     SetState("已断开");
@@ -288,7 +294,7 @@ namespace PhaseCurrentHost
             catch (Exception ex) { lock (gate) { error = ex.Message; state = "接收失败"; } }
             finally
             {
-                FlushPending(true);
+                lock (gate) parser.Complete();
                 IUsartRecorder ending; string stats;
                 lock (gate) { duration = watch.Elapsed.TotalSeconds - started; running = false; ending = DetachRecording(); stats = StatsUnsafe().Summary(); }
                 if (ending != null) FinishRecord(ending, stats);
@@ -298,7 +304,7 @@ namespace PhaseCurrentHost
         void ReadSnapshotPreview(string path)
         {
             SetState("正在载入 CSV 数据");
-            var batch = new List<CurrentSample>(2048);
+            var batch = new List<SignalSample>(2048);
             int channels = 0;
             foreach (var sample in StagedUsartCapture.ReadSnapshot(path))
             {
@@ -311,7 +317,7 @@ namespace PhaseCurrentHost
             if (batch.Count != 0) AppendPreviewSamples(batch, channels);
         }
 
-        void AppendPreviewSamples(List<CurrentSample> batch, int channels)
+        void AppendPreviewSamples(List<SignalSample> batch, int channels)
         {
             lock (gate)
             {
@@ -367,13 +373,13 @@ namespace PhaseCurrentHost
         public void Stop()
         { stop = true; Thread t; lock (gate) t = thread; if (t != null && t != Thread.CurrentThread) t.Join(); StopRecording(); }
         public void ClearHistory() { lock (gate) history.Clear(); }
-        public CurrentSample[] PlotSnapshot(double start, double end, int pixels, int channel = -1)
+        public SignalSample[] PlotSnapshot(double start, double end, int pixels, int channel = -1)
         { lock (gate) return history.PlotSnapshot(start, end, pixels, channel); }
         public int Channels { get { lock (gate) return parser.Channels; } }
-        public bool ContainsSample(CurrentSample sample, double displayOrigin = 0)
+        public bool ContainsSample(SignalSample sample, double displayOrigin = 0)
         { lock (gate) return history.Contains(sample, displayOrigin); }
-        public CurrentSample[] Recent(int count) { lock (gate) return history.Recent(count); }
-        internal CurrentSample[] RestartDisplay(out long sampleCount)
+        public SignalSample[] Recent(int count) { lock (gate) return history.Recent(count); }
+        internal SignalSample[] RestartDisplay(out long sampleCount)
         {
             lock (gate)
             {
@@ -381,7 +387,7 @@ namespace PhaseCurrentHost
                 return history.Recent(1);
             }
         }
-        public CurrentSample[] CacheSnapshot() { lock (gate) return history.Snapshot(); }
+        public SignalSample[] CacheSnapshot() { lock (gate) return history.Snapshot(); }
         public string RawPreview() { lock (gate) return preview.Text(); }
         public double Latest { get { lock (gate) return history.Latest; } }
         internal double FirstCachedTime { get { lock (gate) return history.Count == 0 ? 0 : history.At(0).Seconds; } }
@@ -428,7 +434,7 @@ namespace PhaseCurrentHost
             if (!Monitor.TryEnter(gate)) return false;
             try { value = StatsUnsafe(); return true; } finally { Monitor.Exit(gate); }
         }
-        internal bool TryPlotCatalog(out int channels, out CurrentSample? last, bool wait = false)
+        internal bool TryPlotCatalog(out int channels, out SignalSample? last, bool wait = false)
         {
             channels = 0; last = null;
             if (!Monitor.TryEnter(gate, wait ? Timeout.Infinite : 0)) return false;
@@ -446,7 +452,7 @@ namespace PhaseCurrentHost
             return new ReceiverStats { State = state, Source = source, Error = error, Running = running, Rate = rate, Baud = selectedBaud,
                 AutomaticLogging = automaticLogging,
                 TimeAxis = timerSettings.Enabled ? "TIMER CH" + timerSettings.Channel + " · " + (timerSettings.CountDown ? "固定下数段" : "固定上数段") : "名义采样序号",
-                TimerCorrected = sequence.TimerCorrected, TimerFallback = sequence.TimerFallback,
+                TimerCorrected = timeline.TimerCorrected, TimerFallback = timeline.TimerFallback,
                 LogicInput = logicSettings != null, LogicSampleRate = logicSettings == null ? 0 : logicSettings.SampleRate, LogicChannel = logicSettings == null ? 0 : logicSettings.Channel,
                 LogicDecodeBaud = logicSettings == null ? 0 : logicSettings.DecodeBaud, LogicBaudDetails = logicSettings == null ? null : logicSettings.BaudMetadata,
                 LogicSamples = logicSamples, LogicPackedBytes = logicPackedBytes, UartFramingErrors = uartFramingErrors, UartFalseStarts = uartFalseStarts, LogicTransport = logicTransport, LogicLevel = logicLevel,
@@ -455,8 +461,8 @@ namespace PhaseCurrentHost
                 Bytes = parser.Bytes, Blocks = parser.Blocks, Samples = parser.Samples, ValidBytes = parser.ValidBytes,
                 Channels = parser.Channels,
                 ProtocolByteRate = parser.ExpectedBytesPerSecond(rate), InvalidPayloads = parser.InvalidPayloads,
-                Discarded = parser.NoiseBytes, Nonfinite = parser.NonfiniteSamples, Missing = sequence.MissingSamples, Discontinuities = sequence.Discontinuities,
-                Segment = sequence.Segment, Cached = history.Count, CacheSeconds = history.Retention, Evicted = history.Evicted, LastValidAge = now - lastValid,
+                Discarded = parser.NoiseBytes, Nonfinite = parser.NonfiniteSamples, Missing = timeline.MissingSamples, Discontinuities = timeline.Discontinuities,
+                Segment = timeline.Segment, Cached = history.Count, CacheSeconds = history.Retention, Evicted = history.Evicted, LastValidAge = now - lastValid,
                 Buffered = parser.BufferedBytes, Recording = recorder != null, RecordingPath = recorder != null ? recorder.PathName : lastRecordPath,
                 SerialErrors = serialErrors, SerialOverruns = serialOverruns, SerialFrameErrors = serialFrameErrors, SerialParityErrors = serialParityErrors,
                 ProtocolFailure = parser.LastFailure, DiagnosticPath = diagnosticPath, DiagnosticError = diagnostics != null ? diagnostics.Error : diagnosticError,

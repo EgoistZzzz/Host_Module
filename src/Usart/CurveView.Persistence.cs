@@ -1,9 +1,8 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
-using MotorHost;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     public sealed partial class CurveView
     {
@@ -88,7 +87,7 @@ namespace PhaseCurrentHost
                     w.TitleBar.Text = s.Text(k + "title", w.TitleBar.Text);
                     Canvas.Place(w, new Rectangle(px(s.Int(k + "left", 8, 0, 128000)), px(s.Int(k + "top", 8, 0, 128000)),
                         px(s.Int(k + "width", 500, 1, 64000)), px(s.Int(k + "height", 300, 1, 64000))));
-                    w.DefaultSeconds = s.Number(k + "seconds", .5, .00005, CurrentHistory.MaximumRetentionSeconds);
+                    w.DefaultSeconds = s.Number(k + "seconds", .5, .00005, SignalHistory.MaximumRetentionSeconds);
                     w.Chart.Stacked = s.Bool(k + "stacked", false); w.Chart.FollowTime = s.Bool(k + "follow", true);
                     w.Chart.View.X = ReadRange(s, k + "x", w.Chart.View.X);
                     w.Chart.View.Y = ReadRange(s, k + "y", w.Chart.View.Y);

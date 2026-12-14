@@ -3,7 +3,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Windows.Forms;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     internal sealed partial class ChannelBrowser : UserControl
     {
@@ -86,7 +86,7 @@ namespace PhaseCurrentHost
 
         internal int Count { get { return tree.Nodes.Count; } }
 
-        internal void UpdateGroup(int count, CurrentSample? sample)
+        internal void UpdateGroup(int count, SignalSample? sample)
         {
             if (tree.Nodes.Count == count)
             {
@@ -110,7 +110,7 @@ namespace PhaseCurrentHost
             countLabel.Text = count.ToString(CultureInfo.InvariantCulture);
         }
 
-        void UpdateSignalValues(SignalTree signals, string[] values, CurrentSample? sample, int labelLeft, bool showNonfinite = false)
+        void UpdateSignalValues(SignalTree signals, string[] values, SignalSample? sample, int labelLeft, bool showNonfinite = false)
         {
             int channels = sample.HasValue ? sample.Value.Channels : 0;
             for (int index = 0; index < values.Length; index++)

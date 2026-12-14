@@ -3,13 +3,13 @@ using System.Drawing;
 using System.Globalization;
 using System.Windows.Forms;
 
-namespace PhaseCurrentHost
+namespace MotorHost.Usart
 {
     internal sealed class PlotSettingsDialog : Form
     {
         readonly PlotWindow target;
         readonly ComboBox layout = new ComboBox(), mode = new ComboBox();
-        readonly NumericUpDown duration = new NumericUpDown { DecimalPlaces = 5, Minimum = .00005m, Maximum = CurrentHistory.MaximumRetentionSeconds, Increment = .01m };
+        readonly NumericUpDown duration = new NumericUpDown { DecimalPlaces = 5, Minimum = .00005m, Maximum = SignalHistory.MaximumRetentionSeconds, Increment = .01m };
         readonly TextBox xmin = new TextBox(), xmax = new TextBox();
         readonly DataGridView yRanges = new DataGridView();
         readonly Label error = new Label();
