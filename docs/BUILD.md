@@ -99,3 +99,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\BuildNative.ps1 
 - 某步骤失败：构建以错误返回，后续打包不执行。查看输出及 build-logs 中 `Completed=false` 的记录。
 
 `Build.cmd`、PowerShell 入口和 GitHub Actions 使用同一套构建脚本。Actions 模板已准备，实际云端结果仍以仓库运行记录为准。正常使用便携包无需上述开发工具。
+
+## 创芯 CANFD 分析仪运行库
+
+从[厂家资料包](https://www.zhcxgd.com/h-nd-91.html)取二次开发库 x64 目录中的 ControlCANFD.dll，放到根目录。打包脚本只包含哈希匹配的原厂文件。缺少该文件时仍可生成不带分析仪运行库的包。源码包不含此 DLL。

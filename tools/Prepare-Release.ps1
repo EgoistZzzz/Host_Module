@@ -1,4 +1,4 @@
-﻿param([switch]$Force, [switch]$Offline)
+param([switch]$Force, [switch]$Offline)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -19,6 +19,16 @@ function AddReleaseFile([string]$relative, [string]$path) {
 foreach ($relative in @('MotorHost.exe','MotorHost.exe.config','Start.cmd','tools/DSLogicBridge.exe','THIRD_PARTY_NOTICES.md','native/REFERENCE.md','native/Cargo.lock','docs/TIMER_CNT-TimeAxis.md','docs/DEVELOPMENT.md','docs/SDK.md','docs/QUICKSTART.md','docs/PROTOCOL.md','docs/BUILD.md','CONTRIBUTING.md')) {
     AddReleaseFile $relative (Join-Path $projectRoot $relative)
 }
+$vendorDll = Join-Path $projectRoot 'ControlCANFD.dll'
+if (Test-Path -LiteralPath $vendorDll -PathType Leaf) {
+    AddReleaseFile 'ControlCANFD.dll' $vendorDll
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $digest = [BitConverter]::ToString($sha.ComputeHash($files['ControlCANFD.dll'])).Replace('-','') }
+    finally { $sha.Dispose() }
+    if ($digest -ne '990276C7B922B6B40B16C264D198A2035DD5715309F40472760CBA8B64CFCF18') {
+        throw 'Unexpected ControlCANFD.dll. Verify the x64 vendor file before packaging.'
+    }
+} else { Write-Warning 'Packaging without the optional ControlCANFD.dll' }
 foreach ($image in Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs/images') -File | Where-Object { $_.Extension -in '.png','.jpg' }) {
     AddReleaseFile ('docs/images/' + $image.Name) $image.FullName
 }

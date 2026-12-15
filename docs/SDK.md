@@ -49,7 +49,7 @@ class Demo
 
 ## CAN 适配器与厂家 SDK
 
-- **原生 USB**。台架创芯 USBCANFD 使用[厂商驱动和 SDK](https://m.zhcxgd.com/8.html)。从配套包中取 x64 ControlCANFD.dll，放在 MotorHost.exe 旁。当前打开设备类型 41、设备索引 0，CAN1 和 CAN2 对应通道索引 0 和 1。需要匹配函数导出、设备类型与数据布局。仅标有 ZCAN 或周立功兼容，无法保证能用。不要把其他 DLL 改名替代。
+- **原生 USB**。台架创芯 USBCANFD 使用[厂商驱动和 SDK](https://m.zhcxgd.com/8.html)。更新版便携包已包含 x64 ControlCANFD.dll。自行编译时，从厂家资料包取同名 x64 文件放在 MotorHost.exe 旁。当前打开设备类型 41、设备索引 0，CAN1 和 CAN2 对应通道索引 0 和 1。需要匹配函数导出、设备类型与数据布局。仅标有 ZCAN 或周立功兼容，无法保证能用。不要把其他 DLL 改名替代。
 - **串口 CAN**。使用 [CANable 2.0 的 SLCAN 扩展](https://github.com/normaldotcom/canable2-fw)，串口默认 1000000、8N1。版本查询发送 V 加回车。支持普通 CAN 的串口固件不一定支持 FD。
 - **源码入口**。[Transport.cs](https://github.com/EgoistZzzz/Host_Module/blob/v1.0.0/src/Can/Transport.cs) 定义接口。[ChuangXinTransport.cs](https://github.com/EgoistZzzz/Host_Module/blob/v1.0.0/src/Can/ChuangXinTransport.cs) 将内部帧与厂商二进制结构互转，使用 ZCAN_OpenDevice、ZCAN_InitCAN、ZCAN_StartCAN 和对应的收发函数。
 

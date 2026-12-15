@@ -16,7 +16,7 @@
 | 读取 DYN-200 | [接线、通信模式和小数位](docs/QUICKSTART.md#扭矩仪接线) |
 | 录波、导出数据或回看 | [分别保存三路数据](docs/QUICKSTART.md#保存与回放) |
 
-> CANFD 分析仪需要安装对应驱动，并将厂家提供的 x64 `ControlCANFD.dll` 放到主程序旁。便携包不含厂商 DLL。只用串口或模拟演示可跳过。
+> v1.0.0 更新版便携包已包含创芯 x64 `ControlCANFD.dll`。使用 CANFD 分析仪只需另装[厂家 USB 驱动](https://m.zhcxgd.com/8.html)。仅使用串口或模拟演示可跳过。
 
 ![主界面，左侧为扭矩仪示例，右侧等待 CAN 信号](docs/images/start.png)
 

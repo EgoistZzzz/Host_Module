@@ -16,3 +16,7 @@
 | tokio | 1.52.3 | MIT | https://github.com/tokio-rs/tokio |
 
 完整依赖版本见 `native/Cargo.lock`。源码包包含本项目源文件和锁文件，不包含 Cargo 下载的依赖源码；若后续发布静态链接的桥接二进制，需要随发行包保留实际依赖的许可声明。
+
+## 创芯 USBCANFD
+
+更新版 Windows 便携包包含珠海创芯科技有限公司的 x64 `ControlCANFD.dll`（9.0.5.1），来源为[厂家资料包](https://www.zhcxgd.com/h-nd-91.html)中的二次开发库。珠海创芯科技有限公司保留所有权利。该二进制文件沿用原厂条款，不属于本项目开源代码。USB 驱动需另行安装。

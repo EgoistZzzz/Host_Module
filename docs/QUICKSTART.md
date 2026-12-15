@@ -39,7 +39,7 @@
 | 用途 | 设备或环境 | 下载和安装 | 装好后看哪里 |
 | --- | --- | --- | --- |
 | 运行上位机 | Windows 10/11 x64，.NET Framework 4.8 或兼容的更新版 | [微软 .NET Framework 4.8](https://dotnet.microsoft.com/en-us/download/dotnet-framework/net48)，选 Runtime。能正常启动可跳过 | 双击 MotorHost.exe 能打开主窗口 |
-| 双通道 CANFD 分析仪 | 创芯 USBCANFD | [厂家资料包](https://m.zhcxgd.com/8.html)，安装 driver/dpinst64.exe，将 x64 ControlCANFD.dll 放到 MotorHost.exe 同目录 | 选「CANFD分析仪」，点「检测」能读到设备信息 |
+| 双通道 CANFD 分析仪 | 创芯 USBCANFD | [厂家资料包](https://m.zhcxgd.com/8.html)，安装 driver/dpinst64.exe。更新版便携包已带 x64 ControlCANFD.dll，解压后保留在 MotorHost.exe 旁 | 选「CANFD分析仪」，点「检测」能读到设备信息 |
 | 扭矩仪 | USB 转 RS232 或 USB 转 RS485 | 安装 USB 转接器配套驱动。UT-2201 本身不占 COM | 插入后设备管理器出现对应端口 |
 | 读板子的调试串口 | 沁恒 WCH CH9111，USB 转 UART | [官方 CH343SER.EXE](https://www.wch.cn/downloads/CH343SER_EXE.html)，驱动名写着 CH343，也支持 CH9111 | 设备管理器 → 端口，找到 USB-Enhanced-SERIAL CH9111 (COM…) |
 | 收发 CAN 报文 | [CANable 2.0](https://canable.io/) 或兼容适配器，使用 SLCAN 串口固件 | 一般由 Windows 自动加载 [USB 串口驱动 usbser.sys](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-driver-installation-based-on-compatible-ids)。另见 [CANable 使用指南](https://canable.io/getting-started.html) | 端口下出现 USB 串行设备 (COM…)，再用 CAN 行「查找」验证 |
