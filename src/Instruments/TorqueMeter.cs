@@ -14,7 +14,93 @@ namespace MotorHost
         { Seconds = seconds; TorqueNm = torque; SpeedRpm = speed; PowerKw = power; }
     }
 
-    // The Ethernet instrument uses the same byte stream as the serial instrument.
+    // DYN-200 mode 3. No header, address, decimal metadata or power field.
+    internal sealed class MeterQuality
+    {
+        internal long Errors, Skipped, Missed;
+        internal string Summary()
+        {
+            return "校验/格式异常 " + Errors + " · 跳过 " + Skipped + " 字节 · 未应答 " + Missed;
+        }
+    }
+
+    internal sealed class MeterStreamDecoder
+    {
+        readonly byte[] frame;
+        internal readonly int Mode;
+        readonly MeterQuality quality;
+        internal bool Matched { get; private set; }
+        readonly double torqueScale, speedScale;
+        int size;
+        internal int Consecutive { get; private set; }
+        internal long SkippedBytes { get; private set; }
+
+        internal MeterStreamDecoder(int torqueDecimals, int speedDecimals, int mode = 3, MeterQuality stats = null)
+        {
+            if (mode != 0 && mode != 2 && mode != 3) throw new ArgumentOutOfRangeException("mode");
+            Mode = mode;
+            quality = stats ?? new MeterQuality();
+            frame = new byte[mode == 0 ? 6 : 8];
+            if (torqueDecimals < 0 || torqueDecimals > 4 || speedDecimals < 0 || speedDecimals > 3)
+                throw new ArgumentOutOfRangeException();
+            torqueScale = Math.Pow(10, torqueDecimals);
+            speedScale = Math.Pow(10, speedDecimals);
+        }
+
+        // Mode 2 is seven right-aligned ASCII characters followed by CR. No speed or power.
+        bool ReadAscii(out double torque)
+        {
+            torque = 0;
+            if (frame[7] != 13) return false;
+            int p = 0;
+            while (p < 7 && frame[p] == 32) p++;
+            if (p >= 6 || (frame[p] != '+' && frame[p] != '-')) return false;
+            bool negative = frame[p++] == '-';
+            for (; p < 7; p++)
+            {
+                if (p == 5 && frame[p] == '.' && frame[4] >= '0' && frame[4] <= '9') continue;
+                if (frame[p] < '0' || frame[p] > '9') return false;
+                torque = torque * 10 + frame[p] - '0';
+            }
+            if (frame[5] == '.') torque /= 10;
+            if (negative) torque = -torque;
+            return true;
+        }
+
+        internal void Feed(byte[] bytes, int count, Action<TorqueReading> received)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                frame[size++] = bytes[i];
+                if (size < frame.Length) continue;
+                double ascii = 0;
+                if (Mode == 2 ? !ReadAscii(out ascii) : TorqueMeterDecoder.Crc(frame, size) != 0)
+                {
+                    if (Consecutive > 0) quality.Errors++;
+                    quality.Skipped++;
+                    --size;
+                    Buffer.BlockCopy(frame, 1, frame, 0, size);
+                    Consecutive = 0;
+                    SkippedBytes++;
+                    continue;
+                }
+                size = 0;
+                Consecutive++;
+                // Require adjacent valid frames to lock after startup or byte loss.
+                if (Consecutive >= (Mode == 2 ? 6 : 3)) Matched = true;
+                if (Consecutive < 2 || received == null) continue;
+                if (Mode == 2)
+                {
+                    received(new TorqueReading(HostTime.Now, ascii, double.NaN, double.NaN));
+                    continue;
+                }
+                double torque = (Mode == 0 ? ((sbyte)frame[0] << 8) | frame[1] : ((sbyte)frame[0] << 16) | (frame[1] << 8) | frame[2]) / torqueScale;
+                double rpm = (Mode == 0 ? (frame[2] << 8) | frame[3] : (frame[3] << 16) | (frame[4] << 8) | frame[5]) / speedScale;
+                received(new TorqueReading(HostTime.Now, torque, rpm, torque * rpm * Math.PI / 30000.0));
+            }
+        }
+    }
+
     internal sealed class TorqueMeterDecoder
     {
         static readonly byte[] request = { 0x01, 0x03, 0x00, 0x00, 0x00, 0x06, 0xC5, 0xC8 };
@@ -23,7 +109,8 @@ namespace MotorHost
         readonly double torqueDivisor;
         int size;
 
-        internal TorqueMeterDecoder(int decimals = 1) { torqueDivisor = Math.Pow(10, decimals); }
+        readonly MeterQuality quality;
+        internal TorqueMeterDecoder(int decimals = 1, MeterQuality stats = null) { quality = stats ?? new MeterQuality(); torqueDivisor = Math.Pow(10, decimals); }
 
         internal static byte[] DecimalRequest
         {
@@ -62,6 +149,8 @@ namespace MotorHost
                         size = 0;
                         break;
                     }
+                    if (header) quality.Errors++;
+                    quality.Skipped++;
                     Buffer.BlockCopy(frame, 1, frame, 0, --size);
                 }
             }
@@ -162,7 +251,7 @@ namespace MotorHost
         }
 
         internal static void ReadSerial(string port, int baud, Action<TorqueReading> received, Action<MeterState> status,
-            CancellationToken stop, MeterRate rate)
+            CancellationToken stop, MeterRate rate, MeterQuality quality = null)
         {
             using (var link = new SerialPort(port, baud, Parity.None, 8, StopBits.One))
             using (var gap = new FrameGap(baud, stop))
@@ -172,14 +261,49 @@ namespace MotorHost
                 status(MeterState.Waiting);
                 int decimals = ReadDecimals(link, gap, stop);
                 Poll(b => link.Read(b, 0, b.Length), q => link.Write(q, 0, q.Length),
-                    received, status, stop, rate, gap, decimals, link.ReadTimeout / 1000.0);
+                    received, status, stop, rate, gap, decimals, link.ReadTimeout / 1000.0, quality ?? new MeterQuality());
+            }
+        }
+
+        internal static void ReadStream(string port, int baud, int torqueDecimals, int speedDecimals,
+            Action<TorqueReading> received, Action<MeterState> status, CancellationToken stop,
+            int mode = 3, MeterQuality quality = null)
+        {
+            using (var link = new SerialPort(port, baud, Parity.None, 8, StopBits.One))
+            {
+                link.ReadTimeout = 100;
+                link.ReadBufferSize = 65536;
+                link.Open();
+                link.DiscardInBuffer();
+                var parser = new MeterStreamDecoder(torqueDecimals, speedDecimals, mode, quality);
+                var buffer = new byte[4096];
+                var state = MeterState.Waiting;
+                status(state);
+                double last = HostTime.Now;
+                Action<TorqueReading> publish = value => {
+                    if (state != MeterState.Receiving) status(state = MeterState.Receiving);
+                    last = value.Seconds;
+                    received(value);
+                };
+                while (!stop.IsCancellationRequested)
+                {
+                    int count = 0;
+                    try { count = link.Read(buffer, 0, buffer.Length); }
+                    catch (TimeoutException) { }
+                    if (count > 0) parser.Feed(buffer, count, publish);
+                    if (state != MeterState.TimedOut && HostTime.Now - last > ResponseTimeout)
+                    {
+                        parser = new MeterStreamDecoder(torqueDecimals, speedDecimals, mode, quality);
+                        status(state = MeterState.TimedOut);
+                    }
+                }
             }
         }
 
         static void Poll(Func<byte[], int> read, Action<byte[]> write, Action<TorqueReading> received,
-            Action<MeterState> status, CancellationToken stop, MeterRate rate, FrameGap gap, int decimals, double responseWindow)
+            Action<MeterState> status, CancellationToken stop, MeterRate rate, FrameGap gap, int decimals, double responseWindow, MeterQuality quality)
         {
-            var parser = new TorqueMeterDecoder(decimals);
+            var parser = new TorqueMeterDecoder(decimals, quality);
             var buffer = new byte[17];
             var request = TorqueMeterDecoder.Request;
             double last = HostTime.Now;
@@ -203,7 +327,8 @@ namespace MotorHost
                 }
                 if (!complete)
                 {
-                    parser = new TorqueMeterDecoder(decimals);
+                    quality.Missed++;
+                    parser = new TorqueMeterDecoder(decimals, quality);
                     if (state != MeterState.TimedOut && HostTime.Now - last > ResponseTimeout)
                         status(state = MeterState.TimedOut);
                 }

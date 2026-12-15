@@ -66,7 +66,7 @@ namespace MotorHost.Usart
         public string ResultDirectory { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "records"); } }
         public UsartView()
         {
-            Text = "电机调试上位机 · CAN / USART"; Font = new Font("Microsoft YaHei UI", 9.5F);
+            Text = "扭矩酱"; Font = new Font("Microsoft YaHei UI", 9.5F);
             AutoScaleMode = AutoScaleMode.Inherit; Dock = DockStyle.Fill;
             BackColor = Color.FromArgb(242, 245, 249);
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(3) };
@@ -74,6 +74,7 @@ namespace MotorHost.Usart
             var top = new ConnectionStrip { Name = "UsartConnectionBar",
                 Dock = DockStyle.Fill, WrapContents = true, Padding = Padding.Empty, Margin = Padding.Empty, BackColor = Color.White };
             ConnectionBar = top;
+            CurveView.AddButton(top, connect); connect.BackColor = MotorHost.UiTheme.Accent; connect.ForeColor = Color.White;
             SetupChoice(source, 160, new object[] { "实际串口", "DSLogic", "模拟演示" }); source.Name = "DataSource"; top.Controls.Add(ConnectionStrip.FlowChoice(source));
             ports.Name = "UsartPort"; baud.Name = "UsartBaud"; sampleRate.Name = "UsartSampleRate"; logicChannel.Name = "UsartLogicChannel";
             ports.Width = 112; ports.DropDownStyle = ComboBoxStyle.DropDown;
@@ -99,7 +100,6 @@ namespace MotorHost.Usart
             SetupChoice(logicRate, 72, new object[] { "100", "250", "500" }); logicRate.Name = "LogicSampleRate"; logicRate.AccessibleName = "DSLogic 逻辑采样率 MS/s";
             var rateField = ConnectionStrip.FlowChoice(logicRate); rateField.Margin = new Padding(2, 2, 2, 2); logicOptions.Controls.Add(rateField); logicOptions.Controls.Add(logicInvert); top.Controls.Add(logicOptions);
             source.SelectedIndexChanged += delegate { TickUi(); };
-            CurveView.AddButton(top, connect); connect.BackColor = MotorHost.UiTheme.Accent; connect.ForeColor = Color.White;
             connect.Click += async delegate {
                 if (busy || closing) return;
                 if (Receiver.Stats().Running) await DisconnectAsync(); else ConnectSelected();

@@ -110,6 +110,7 @@ namespace MotorHost.Usart
             countLabel.Text = count.ToString(CultureInfo.InvariantCulture);
         }
 
+        internal int[] MeterDigits;
         void UpdateSignalValues(SignalTree signals, string[] values, SignalSample? sample, int labelLeft, bool showNonfinite = false)
         {
             int channels = sample.HasValue ? sample.Value.Channels : 0;
@@ -119,11 +120,12 @@ namespace MotorHost.Usart
                 if (index < channels)
                 {
                     float number = sample.Value.Value(index);
-                    if (showNonfinite || WireProtocol.Finite(number)) text = number.ToString("G5", CultureInfo.InvariantCulture);
+                    if (showNonfinite || WireProtocol.Finite(number))
+                        text = number.ToString(values == meterValues && MeterDigits != null ? "F" + MeterDigits[index] : "G5", CultureInfo.InvariantCulture);
                 }
                 if (values[index] == text) continue;
                 values[index] = text;
-                if (signals == null || !signals.IsHandleCreated) continue;
+                if (signals == null || !signals.IsHandleCreated || index >= signals.Nodes.Count) continue;
                 TreeNode node = signals.Nodes[index];
                 Rectangle bounds = SignalValueBounds(signals, node.Text, node.Bounds, labelLeft);
                 bounds.Intersect(signals.ClientRectangle);

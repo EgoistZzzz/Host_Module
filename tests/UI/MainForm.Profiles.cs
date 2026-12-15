@@ -51,7 +51,7 @@ namespace MotorHost
                     throw new Exception("力位混合预览未使用当前协议。");
                 SaveScreenshot(Path.Combine(directory, name + "-hybrid-preview.png"));
                 ClientSize = original;
-                SelectMenuItem(connectionType, 1);
+                SelectMenuItem(connectionType, DemoAdapter);
                 ConnectClick();
                 await WaitFor(delegate { return state == SessionState.Idle; }, "协议模拟连接失败");
                 if (canProtocols.Enabled || classicFeedback.Enabled || softwareCurrent.Enabled)

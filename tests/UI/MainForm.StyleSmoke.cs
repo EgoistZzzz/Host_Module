@@ -64,6 +64,7 @@ namespace MotorHost
             int radii = UiTheme.RadiusCard + UiTheme.RadiusInput + UiTheme.RadiusButton + UiTheme.RadiusBadge;
             ModuleCheck(radii == 0, "界面仍启用圆角");
             ModuleCheck(source.GetItemText(source.Items[source.Items.Count - 1]) == "模拟演示" &&
+                connectionType.GetItemText(connectionType.Items[0]) == "CANFD分析仪" &&
                 connectionType.GetItemText(connectionType.Items[connectionType.Items.Count - 1]) == "模拟演示", "模拟演示未放到来源列表底部");
             ModuleCheck(usart.ConnectionDot.DotColor == UiTheme.Muted, "未连接时 USART 指示灯未熄灭");
             ModuleCheck(usart.ConnectionBar.Controls.Find("UsartConnect", true).Length == 1 &&

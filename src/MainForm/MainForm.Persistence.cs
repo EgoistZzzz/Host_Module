@@ -40,7 +40,8 @@ namespace MotorHost
             s.Set("form.preview", previewExpanded); s.Set("form.logFollow", followLog.Checked);
             SaveChoice(s, "can.protocol", canProtocols); SaveChoice(s, "can.classicFeedback", classicFeedback);
             s.Set("can.softwareSpeed", softwareSpeed.Text); s.Set("can.softwareCurrent", softwareCurrent.Text);
-            SaveChoice(s, "can.connection", connectionType); s.Set("can.port", ports.Text);
+            // Keep persisted adapter IDs stable across menu reordering: serial=0, demo=1, USB FD=2.
+            s.Set("can.connection", connectionType.SelectedIndex == CanFdAdapter ? 2 : connectionType.SelectedIndex == DemoAdapter ? 1 : 0); SaveChoice(s, "can.usb", usbChoice); s.Set("can.port", ports.Text);
             s.Set("can.id", jointId.Text); s.Set("can.newId", newId.Text); SaveChoice(s, "can.mode", modes);
             s.Set("can.speed", speedLimit.Text); s.Set("can.current", currentLimit.Text); s.Set("can.duration", duration.Text);
             SaveChoice(s, "can.frequency", frequencies); SaveChoice(s, "can.setting", settings);
@@ -75,7 +76,8 @@ namespace MotorHost
             string[] legacyCurrents = { "150", "86", "25.4", "2.88" };
             softwareSpeed.Text = s.Text("can.softwareSpeed", legacy < 0 ? softwareSpeed.Text : legacySpeeds[legacy]);
             softwareCurrent.Text = s.Text("can.softwareCurrent", legacy < 0 ? softwareCurrent.Text : legacyCurrents[legacy]);
-            LoadChoice(s, "can.connection", connectionType);
+            int adapter = s.Int("can.connection", 2, 0, 2);
+            connectionType.SelectedIndex = adapter == 2 ? CanFdAdapter : adapter == 1 ? DemoAdapter : SerialAdapter; LoadChoice(s, "can.usb", usbChoice);
             string port = s.Text("can.port", ports.Text);
             if (port.Length > 0 && port.Length <= 32 && !ports.Items.Contains(port)) ports.Items.Add(port);
             ports.Text = port;

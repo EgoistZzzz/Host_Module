@@ -8,6 +8,10 @@ if ($BuildNative) { & (Join-Path $PSScriptRoot 'BuildNative.ps1') -Test:$Test -O
 $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $hostRoot 'src') -Filter '*.cs' -Recurse | ForEach-Object { $_.FullName })
 $options = @('/nologo','/codepage:65001','/langversion:5','/warn:4','/warnaserror+','/optimize+','/platform:x64',
     '/reference:System.dll','/reference:System.Core.dll','/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll','/reference:System.IO.Compression.dll','/reference:System.IO.Compression.FileSystem.dll')
+$options += @('/win32icon:' + (Join-Path $hostRoot 'src\Assets\Torque.ico'))
+foreach ($art in 'CanWaiting.png','UsartEmpty.png','Torque.ico') {
+    $options += @('/resource:' + (Join-Path $hostRoot "src\Assets\$art") + ",MotorHost.$art")
+}
 $exePath = Join-Path $hostRoot 'MotorHost.exe'
 Invoke-HostBuildProcess $compiler ($options+@('/target:winexe','/main:MotorHost.Program',('/win32manifest:' + (Join-Path $hostRoot 'app.manifest')),('/out:' + $exePath))+$sourceFiles) $hostRoot 'C# application build'
 Write-Output "Built: $exePath"

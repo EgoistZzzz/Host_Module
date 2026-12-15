@@ -21,14 +21,14 @@ namespace MotorHost
             Task receiveShutdown = usart.ShutdownAsync();
             Task canShutdown = Task.Run(delegate { worker.Dispose(); });
             SaveSessionSettings();
-            try { await Task.WhenAll(receiveShutdown, canShutdown, StopMeterAsync()); }
+            try { await Task.WhenAll(receiveShutdown, canShutdown, StopMeterAsync(), canDetection ?? Task.FromResult("")); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "关闭接收与记录"); }
             finally { help.Dispose(); moduleCloseReady = true; Close(); }
         }
 
         public async Task ShowModuleDemo()
         {
-            SelectMenuItem(connectionType, 1); ConnectClick();
+            SelectMenuItem(connectionType, DemoAdapter); ConnectClick();
             await WaitFor(delegate { return state == SessionState.Idle; }, "CAN 模拟连接失败");
             duration.Text = "0"; target.Text = "1"; StartClick();
             await WaitFor(delegate { return state == SessionState.Running; }, "CAN 模拟运行失败");

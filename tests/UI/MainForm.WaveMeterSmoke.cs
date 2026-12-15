@@ -25,11 +25,49 @@ namespace MotorHost
             waveChoice.SelectedIndex = 0;
 
             var size = ClientSize;
-            ClientSize = new Size(1100, 720);
+            ClientSize = new Size(DisplayLayout.Pixels(1100, LayoutDpi), DisplayLayout.Pixels(720, LayoutDpi));
             tabs.SelectedIndex = 3;
             await Task.Delay(100);
             var originalMeter = new SessionSettings();
             SaveMeterSettings(originalMeter);
+            meterMode.SelectedIndex = 0;
+            torquePlaces.SelectedIndex = 0; speedPlaces.SelectedIndex = 3; powerPlaces.SelectedIndex = 2;
+            meterBaud.Text = "57600";
+            meterMode.SelectedIndex = 2;
+            ModuleCheck(!powerPlaces.Visible && !speedPlaces.Visible, "ASCII 不应显示转速和功率");
+            meterMode.SelectedIndex = 3;
+            var allModes = new SessionSettings();
+            SaveMeterSettings(allModes);
+            LoadMeterSettings(allModes);
+            meterMode.SelectedIndex = 0;
+            ModuleCheck(torquePlaces.SelectedIndex == 0 && speedPlaces.SelectedIndex == 3 &&
+                powerPlaces.SelectedIndex == 2 && meterBaud.Text == "57600", "分模式参数恢复失败");
+            torquePlaces.SelectedIndex = 1; powerPlaces.SelectedIndex = 3; meterBaud.Text = "115200";
+            UpdateMeterState(MeterState.Receiving);
+            meterValues.Text = "0.8 N·m   0.998 rpm   0.000 kW";
+            meterQuality.Text = new MeterQuality().Summary();
+            meterMeasured.Text = "实测  950.0 Hz";
+            leftLayoutKey = null; ResizeLeftPanels();
+            await Task.Delay(100);
+            SaveScreenshot(Path.Combine(output, "meter-mode0.png"));
+            foreach (int mode in new[] { 0, 1, 2, 3 }) {
+                meterMode.SelectedIndex = mode;
+                meterRecord.Enabled = true;
+                meterRecord.PerformClick();
+                var csvPath = meterCsv.PathName;
+                double now = HostTime.Now;
+                AcceptMeterSample(new TorqueReading(now, .8, .998, .00008361));
+                AcceptMeterSample(new TorqueReading(now + .01, .7, .999, .00007323));
+                meterRecord.PerformClick();
+                var capture = new System.Collections.Generic.List<SignalSample>(StagedUsartCapture.ReadSnapshot(csvPath));
+                ModuleCheck(capture.Count == 2 && capture[0].Channels == (mode == 2 ? 1 : 3) &&
+                    Math.Abs(capture[0].Value(0) - .8) < .0001 && (mode == 2 || capture[0].Value(2) > 0),
+                    "仪表录波回读错误 " + mode);
+                StagedUsartCapture.Delete(Path.GetDirectoryName(csvPath), csvPath);
+            }
+            meterRecord.Enabled = false;
+            meterHistory.Clear();
+            meterMode.SelectedIndex = 1;
             ModuleCheck(meterPort.Parent.Visible && meterBaud.Visible, "仪表串口设置布局异常");
             var editor = ScopeControl<TextBox>(this, "MeterFrequencyEditor");
             editor.Text = "17";
@@ -60,7 +98,20 @@ namespace MotorHost
             ModuleCheck(meterMeasured.Visible && meterStatus.Height == normalHeight, "恢复接收后状态栏尺寸不正确");
             SetMeterStatus("未连接");
             LoadMeterSettings(originalMeter);
+            meterMode.SelectedIndex = 3;
             var view = usart.Curves;
+            monitorTabs.SelectedIndex = 2;
+            usart.ShowCurveTab();
+            view.AddPage("仪表拖放");
+            view.Browser.EnableMeter(true);
+            var source = ScopeControl<TreeView>(this, "TorqueMeterSignals");
+            ModuleCheck(source.Nodes.Count == 1, "ASCII 通道应只有扭矩");
+            await Task.Delay(80);
+            DropSignalForSmoke((ScopeChannel)source.Nodes[0].Tag, view.Canvas, new Point(20, 20));
+            view.Browser.EnableMeter(false);
+            ModuleCheck(source.Nodes.Count == 3 && view.Windows.Count == 1, "恢复仪表通道失败");
+            DropSignalForSmoke((ScopeChannel)source.Nodes[1].Tag, view.Windows[0].Chart, new Point(30, 30));
+            ModuleCheck(view.Windows[0].Chart.Series.Count == 2, "转速未叠加到扭矩曲线");
             view.AddPage("仪表自检");
             var plot = ScopeControl<Button>(this, "ShowMeterCurves");
             plot.PerformClick(); plot.PerformClick();
@@ -86,7 +137,7 @@ namespace MotorHost
             var third = Rectangle.Ceiling(chart.LaneBounds(2));
             var plotViewport = view.Canvas.Parent;
             ModuleCheck(plotViewport.RectangleToScreen(plotViewport.ClientRectangle).Contains(chart.RectangleToScreen(third)),
-                "1100 像素宽度下功率曲线未完整显示");
+                "1100 逻辑像素宽度下功率曲线未完整显示");
             SaveScreenshot(Path.Combine(output, "torque-meter-curves.png"));
             File.WriteAllText(Path.Combine(output, "wave-meter-ui-smoke.txt"),
                 "PASS: xSight waveform choices, first-point preview, serial meter fields, three scope lanes and frozen meter samples.");

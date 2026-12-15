@@ -33,7 +33,6 @@ namespace MotorHost.Usart
         {
             commonOptions.AutoSizeMode = logicOptions.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             CurveView.AddButton(ConnectionBar, captureSettings);
-            ConnectionBar.Controls.SetChildIndex(captureSettings, ConnectionBar.Controls.IndexOf(connect));
             captureSettingsPanel.Font = Font;
             captureSettingsHost = new ToolStripControlHost(captureSettingsPanel) { AutoSize = false, Margin = Padding.Empty, Padding = Padding.Empty };
             captureSettingsPopup.Items.Add(captureSettingsHost);

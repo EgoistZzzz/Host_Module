@@ -16,13 +16,13 @@ function AddReleaseFile([string]$relative, [string]$path) {
     if ((Get-Item -LiteralPath $path).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) { throw ('Reparse input: ' + $relative) }
     AddReleaseBytes $relative ([IO.File]::ReadAllBytes($path))
 }
-foreach ($relative in @('MotorHost.exe','MotorHost.exe.config','Start.cmd','tools/DSLogicBridge.exe','THIRD_PARTY_NOTICES.md','native/REFERENCE.md','native/Cargo.lock','docs/TIMER_CNT-TimeAxis.md')) {
+foreach ($relative in @('MotorHost.exe','MotorHost.exe.config','Start.cmd','tools/DSLogicBridge.exe','THIRD_PARTY_NOTICES.md','native/REFERENCE.md','native/Cargo.lock','docs/TIMER_CNT-TimeAxis.md','docs/DEVELOPMENT.md','docs/SDK.md','docs/QUICKSTART.md','docs/PROTOCOL.md','docs/BUILD.md','CONTRIBUTING.md')) {
     AddReleaseFile $relative (Join-Path $projectRoot $relative)
 }
-foreach ($image in Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs/images') -Filter '*.png' -File) {
+foreach ($image in Get-ChildItem -LiteralPath (Join-Path $projectRoot 'docs/images') -File | Where-Object { $_.Extension -in '.png','.jpg' }) {
     AddReleaseFile ('docs/images/' + $image.Name) $image.FullName
 }
-$quickstart = [IO.File]::ReadAllText((Join-Path $projectRoot 'docs/QUICKSTART.md')).Replace('(images/','(docs/images/').Replace('(TIMER_CNT-TimeAxis.md)','(docs/TIMER_CNT-TimeAxis.md)').Replace('(../THIRD_PARTY_NOTICES.md)','(THIRD_PARTY_NOTICES.md)')
+$quickstart = [IO.File]::ReadAllText((Join-Path $projectRoot 'docs/QUICKSTART.md')).Replace('(SDK.md)','(docs/SDK.md)').Replace('(DEVELOPMENT.md)','(docs/DEVELOPMENT.md)').Replace('(images/','(docs/images/').Replace('(TIMER_CNT-TimeAxis.md)','(docs/TIMER_CNT-TimeAxis.md)').Replace('(../THIRD_PARTY_NOTICES.md)','(THIRD_PARTY_NOTICES.md)')
 AddReleaseBytes 'README.md' ([Text.UTF8Encoding]::new($true).GetBytes($quickstart))
 if (Get-Command pwsh -ErrorAction SilentlyContinue) {
     $htmlPath = Join-Path $outputDirectory 'Guide.html'

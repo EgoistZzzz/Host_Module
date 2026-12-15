@@ -76,12 +76,12 @@ namespace MotorHost
             toolbar.Name = "CanCurveToolbar";
             toolbar.Dock = DockStyle.Fill; toolbar.AutoSize = true; toolbar.WrapContents = true;
             toolbar.Margin = new Padding(0, 0, 0, 3);
-            toolbar.Controls.Add(new Label { Text = "时间", AutoSize = true, Margin = new Padding(0, 5, 4, 0) });
+            toolbar.Controls.Add(new Label { Text = "时间", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 4, 0) });
             windows.DropDownStyle = ComboBoxStyle.DropDownList; windows.Width = 78; windows.Margin = new Padding(0, 3, 8, 3);
             windows.Items.AddRange(new object[] { "10 秒", "30 秒", "60 秒" }); windows.SelectedIndex = 1;
             windows.SelectedIndexChanged += delegate { SetTimeRanges(); dirty = true; RefreshPlots(); };
             windowChoice = MainForm.Choice(windows); windowChoice.Dock = DockStyle.None; windowChoice.Size = new Size(86, 30);
-            windowChoice.Margin = new Padding(0, 0, 4, 2); toolbar.Controls.Add(windowChoice);
+            windowChoice.Margin = new Padding(0, 2, 4, 2); toolbar.Controls.Add(windowChoice);
             pause.Text = "暂停显示"; pause.Click += delegate { SetPaused(!Paused); }; ToolButton(toolbar, pause);
             var clear = new MotorHost.UiButton { Text = "清空曲线" }; clear.Click += delegate { Clear(); }; ToolButton(toolbar, clear);
             clearLabels.Name = "clearDataLabels"; clearLabels.Text = "清除标签";
@@ -92,10 +92,10 @@ namespace MotorHost
             expand.Text = "放大绘图区"; expand.Click += delegate { SetExpanded(!expanded); }; ToolButton(toolbar, expand);
             root.Controls.Add(toolbar, 0, 0);
             FlowLayoutPanel zoomBar = toolbar;
-            scalingState.AutoSize = true; scalingState.Margin = new Padding(4, 5, 6, 0); zoomBar.Controls.Add(scalingState);
+            scalingState.AutoSize = true; scalingState.Anchor = AnchorStyles.Left; scalingState.Margin = new Padding(4, 0, 6, 0); zoomBar.Controls.Add(scalingState);
             var restore = new MotorHost.UiButton { Text = "恢复自动" }; restore.Click += delegate { SetManualScaling(false); }; ToolButton(zoomBar, restore);
             syncX.Text = "同步 X 轴"; syncX.AutoSize = true; syncX.Checked = true;
-            syncX.Margin = new Padding(0, 4, 4, 2); syncX.CheckedChanged += delegate { if (syncX.Checked) AlignXAxes(); }; zoomBar.Controls.Add(syncX);
+            syncX.Anchor = AnchorStyles.Left; syncX.Margin = new Padding(0, 0, 4, 0); syncX.CheckedChanged += delegate { if (syncX.Checked) AlignXAxes(); }; zoomBar.Controls.Add(syncX);
             alignX.Text = "对齐 X 轴"; alignX.Click += delegate { AlignXAxes(); }; ToolButton(zoomBar, alignX);
             fit.Text = "适配数据"; fit.Click += delegate { FitAxes(); }; ToolButton(zoomBar, fit);
             help.SetToolTip(syncX, "勾选后各图 X 轴联动；取消勾选可分别调整每张图的时间范围。");
@@ -104,7 +104,16 @@ namespace MotorHost
             viewport.Dock = DockStyle.Fill; viewport.AutoScroll = false; viewport.Margin = new Padding(0);
             stack.Dock = DockStyle.Fill; stack.ColumnCount = 1; stack.Margin = new Padding(0);
             stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); viewport.Controls.Add(stack); root.Controls.Add(viewport, 0, 1);
-            viewport.SizeChanged += delegate { ResizePlots(); };
+            viewport.SizeChanged += delegate { ResizePlots(); viewport.Invalidate(); };
+            viewport.Paint += delegate(object sender, PaintEventArgs e) {
+                if (plots[2].Samples.Length != 0) return;
+                int y = EmptyPlotArt.Can.Draw(e.Graphics, viewport);
+                int dpi = DisplayLayout.DpiFor(viewport);
+                using (var heading = new Font(Font.FontFamily, Font.Size + 2, FontStyle.Bold))
+                    TextRenderer.DrawText(e.Graphics, Paused ? "已暂停显示" : "等待接收CAN信号中", heading,
+                        new Rectangle(0, y - DisplayLayout.Pixels(8, dpi), viewport.Width, DisplayLayout.Pixels(30, dpi)),
+                        Color.FromArgb(58, 80, 107), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            };
             summary.Name = "CanCurveSummary";
             summary.Dock = DockStyle.Fill; summary.TextAlign = ContentAlignment.MiddleLeft; summary.AutoEllipsis = true;
             summary.ForeColor = Color.FromArgb(103, 118, 139); summary.Margin = new Padding(3, 0, 3, 0);
@@ -128,7 +137,8 @@ namespace MotorHost
                     var button = control as UiButton;
                     if (button != null) UiButton.ResizeToolbar(button, dpi, button == expand ? 100 : 80);
                 }
-                windowChoice.Size = new Size(DisplayLayout.Pixels(86, dpi), DisplayLayout.Pixels(30, dpi));
+                windowChoice.Size = new Size(DisplayLayout.Pixels(86, dpi), pause.Height);
+                windowChoice.Margin = new Padding(0, pause.Margin.Top, DisplayLayout.Pixels(4, dpi), pause.Margin.Bottom);
                 root.RowStyles[2].Height = Math.Max(DisplayLayout.Pixels(20, dpi),
                     summary.Font.Height + DisplayLayout.Pixels(4, dpi));
             }
@@ -233,7 +243,7 @@ namespace MotorHost
         {
             if (value == Paused) return;
             if (value) RefreshPlots();
-            Paused = value; pause.Text = value ? "继续显示" : "暂停显示"; windows.Enabled = !value;
+            Paused = value; viewport.Invalidate(); pause.Text = value ? "继续显示" : "暂停显示"; windows.Enabled = !value;
             if (!value) { dirty = true; RefreshPlots(); } else UpdateSummary();
         }
         public void RefreshPlots()
@@ -246,6 +256,8 @@ namespace MotorHost
                     plot.Samples = samples;
                     if (plot.Parent != null) plot.Invalidate();
                 }
+                stack.Visible = samples.Length > 0;
+                if (samples.Length == 0) viewport.Invalidate();
                 dirty = false;
             }
             ApplyAutomaticRanges();

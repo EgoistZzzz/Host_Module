@@ -6,6 +6,15 @@ namespace MotorHost
 {
     public sealed partial class MainForm
     {
+        static Rectangle ChoiceTextBounds(Control field)
+        {
+            int dpi = DisplayLayout.DpiFor(field);
+            int left = DisplayLayout.Pixels(8, dpi);
+            int right = 1 + DisplayLayout.Pixels(22, dpi) + DisplayLayout.Pixels(3, dpi);
+            return new Rectangle(left, 1, Math.Max(1, field.ClientSize.Width - left - right),
+                Math.Max(1, field.ClientSize.Height - 2));
+        }
+
         // Keep the existing ComboBox as the data model, with a borderless edit
         // and a separate arrow inside a single, unclipped rectangular field.
         internal static Panel EditableChoice(ComboBox model, TextBox editor = null)
@@ -21,12 +30,11 @@ namespace MotorHost
             panel.Controls.Add(model); panel.Controls.Add(edit); panel.Controls.Add(arrow);
             model.SetBounds(-2000, -2000, 0, 0);
             Action layout = delegate {
-                float scale = DisplayLayout.DpiFor(panel) / 96f;
-                int padding = (int)Math.Round(8 * scale), arrowWidth = (int)Math.Round(22 * scale);
-                arrow.SetBounds(Math.Max(1, panel.Width - arrowWidth - 1), 1, arrowWidth, Math.Max(1, panel.Height - 2));
-                int editHeight = Math.Max(edit.Font.Height, TextRenderer.MeasureText("Ag", edit.Font, Size.Empty, TextFormatFlags.NoPadding).Height) + 2;
-                edit.SetBounds(padding, Math.Max(1, (panel.Height - editHeight) / 2),
-                    Math.Max(1, arrow.Left - padding - (int)(3 * scale)), editHeight);
+                Rectangle bounds = ChoiceTextBounds(panel);
+                int arrowWidth = DisplayLayout.Pixels(22, DisplayLayout.DpiFor(panel));
+                arrow.SetBounds(Math.Max(1, panel.Width - arrowWidth - 1), 1, arrowWidth, bounds.Height);
+                int height = TextRenderer.MeasureText("Ag", edit.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Height;
+                edit.SetBounds(bounds.Left, Math.Max(1, (panel.Height - height) / 2), bounds.Width, height + 2);
             };
             Action colors = delegate {
                 panel.BackColor = edit.BackColor = arrow.BackColor = model.Enabled ? UiTheme.Surface : UiTheme.SurfaceDisabled;

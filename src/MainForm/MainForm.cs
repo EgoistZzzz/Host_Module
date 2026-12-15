@@ -12,6 +12,7 @@ namespace MotorHost
     {
         readonly Color ink   = UiTheme.Ink;
         readonly Color muted = UiTheme.Muted;
+        const int CanFdAdapter = 0, SerialAdapter = 1, DemoAdapter = 2;
         readonly ComboBox connectionType = new ComboBox(), ports = new SerialPortChoice(), modes = new ComboBox();
         readonly ComboBox frequencies = new ComboBox(), settings = new ComboBox();
         readonly ComboBox canProtocols = new ComboBox();
@@ -64,7 +65,13 @@ namespace MotorHost
         public MainForm() : this(false) { }
         internal MainForm(bool isolatedLoggingPreferences)
         {
-            Text = "电机调试上位机 · CAN / USART";
+            Text = "扭矩酱";
+            var appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            if (appIcon != null)
+            {
+                Icon = appIcon;
+                Disposed += delegate { appIcon.Dispose(); };
+            }
             Font = new Font("Microsoft YaHei UI", 9.5F);
             AutoScaleMode = AutoScaleMode.Dpi; AutoScaleDimensions = new SizeF(96, 96);
             BackColor = UiTheme.AppBackground;
@@ -81,7 +88,7 @@ namespace MotorHost
             { if (e.KeyCode == Keys.Escape) { RequestStop(); e.Handled = true; } };
             usart.ValidateSerialPort = delegate(string port) {
                 if (MeterUsesPort(port)) return "该 COM 口正用于扭矩功率仪，请为 USART 选择独立端口。";
-                return state != SessionState.Disconnected && connectionType.SelectedIndex == 0 &&
+                return (state != SessionState.Disconnected || detectingCan) && connectionType.SelectedIndex == SerialAdapter &&
                     string.Equals(ports.Text.Trim(), port.Trim(), StringComparison.OrdinalIgnoreCase) ?
                     "该 COM 口正用于 CAN 适配器，请为 USART 选择独立端口。" : null;
             };
@@ -282,15 +289,16 @@ namespace MotorHost
         void ConnectClick()
         {
             if (state != SessionState.Disconnected) { connect.Enabled = false; worker.Disconnect((int)jointId.Value); return; }
-            if (connectionType.SelectedIndex == 0 && string.IsNullOrWhiteSpace(ports.Text))
+            if (detectingCan) return;
+            if (connectionType.SelectedIndex == SerialAdapter && string.IsNullOrWhiteSpace(ports.Text))
             { MessageBox.Show(this, "没有可用串口。插入适配器后点击刷新，或选择模拟演示。", "连接", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (connectionType.SelectedIndex == 0 && usart.UsesSerialPort(ports.Text))
+            if (connectionType.SelectedIndex == SerialAdapter && usart.UsesSerialPort(ports.Text))
             { MessageBox.Show(this, "该 COM 口正用于 USART 接收，请为 CAN 适配器选择独立端口。", "连接", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            if (connectionType.SelectedIndex == 0 && MeterUsesPort(ports.Text))
+            if (connectionType.SelectedIndex == SerialAdapter && MeterUsesPort(ports.Text))
             { MessageBox.Show(this, "该 COM 口正用于扭矩功率仪，请为 CAN 适配器选择独立端口。", "连接", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             ClearFeedback(); StatusCount = 0;
             connect.Enabled = false; state = SessionState.Configuring; UpdateControls();
-            worker.Connect(connectionType.SelectedIndex == 1, ports.Text, (int)jointId.Value, ReadCanSettings());
+            worker.Connect(connectionType.SelectedIndex == DemoAdapter, ports.Text, (int)jointId.Value, ReadCanSettings());
         }
         void StartClick()
         {
@@ -328,14 +336,14 @@ namespace MotorHost
                              (state == SessionState.Configuring || state == SessionState.Enabling) ? UiTheme.Warning :
                              UiTheme.Accent;
             UpdateCanDot(dotColor, running);
-            UpdateCanSettingsControls(offline);
-            canProtocols.Enabled = offline;
+            UpdateCanSettingsControls(offline && !detectingCan);
+            canProtocols.Enabled = offline && !detectingCan;
             stop.Text = SelectedProtocol.Fd ? "停止并禁能" : "停止发送";
             globalStop.Text = SelectedProtocol.Fd ? "停止并禁能\r\nEsc" : "停止发送\r\nEsc";
             start.Text = SelectedProtocol.Fd ? "开始发送 · 自动使能" : "开始发送 · 控制帧使能";
-            connectionType.Enabled = offline; ports.Enabled = offline && connectionType.SelectedIndex == 0; refresh.Enabled = offline;
-            jointId.Enabled = offline || idle; modes.Enabled = offline || idle;
-            connect.Text = offline ? "连接" : "断开连接"; connect.Enabled = true;
+            usbChoice.Enabled = connectionType.Enabled = offline && !detectingCan; ports.Enabled = offline && !detectingCan && connectionType.SelectedIndex == SerialAdapter; refresh.Enabled = offline && !detectingCan && connectionType.SelectedIndex != DemoAdapter;
+            jointId.Enabled = !detectingCan && (offline || idle); modes.Enabled = offline || idle;
+            connect.Text = offline ? "连接" : "断开连接"; connect.Enabled = !detectingCan;
             query.Enabled = idle; start.Enabled = idle && modes.SelectedIndex >= 0; apply.Enabled = running; stop.Enabled = globalStop.Enabled = !offline;
             waveChoice.Enabled = offline || idle || running;
             waveFrequency.Enabled = waveRise.Enabled = waveHold.Enabled = waveFall.Enabled = waveChoice.Enabled;

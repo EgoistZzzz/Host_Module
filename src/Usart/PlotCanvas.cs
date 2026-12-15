@@ -261,6 +261,11 @@ namespace MotorHost.Usart
         Rectangle preview;
         PlotWindow target;
         bool updatingExtent;
+        protected override void OnControlAdded(ControlEventArgs e)
+        {
+            base.OnControlAdded(e);
+            if (Controls.Count == 1) Invalidate();
+        }
         internal PlotCanvas()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
@@ -366,12 +371,7 @@ namespace MotorHost.Usart
                 TextRenderer.DrawText(g, "新建时间曲线", Font, preview, Color.FromArgb(36, 97, 155),
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             } else if (Controls.Count == 0) {
-                int y = Height / 2, x = Width / 2;
-                using (var edge = new Pen(Color.FromArgb(127, 151, 181), Px(2))) {
-                    g.DrawRectangle(edge, x - Px(23), y - Px(53), Px(46), Px(31));
-                    g.DrawLines(edge, new[] { new Point(x - Px(18), y - Px(32)), new Point(x - Px(10), y - Px(37)),
-                        new Point(x - Px(3), y - Px(30)), new Point(x + Px(5), y - Px(43)), new Point(x + Px(16), y - Px(38)) });
-                }
+                int y = EmptyPlotArt.Usart.Draw(g, this);
                 using (var heading = new Font(Font.FontFamily, Font.Size + 2, FontStyle.Bold))
                     TextRenderer.DrawText(g, "从左侧拖入通道", heading, new Rectangle(0, y - Px(8), Width, Px(30)),
                         Color.FromArgb(58, 80, 107), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);

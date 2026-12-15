@@ -70,13 +70,13 @@ namespace MotorHost.Usart
         { hostHistory[(int)ScopeSource.CanFeedback] = source; Browser.EnableFeedback(); RefreshNow(); }
         internal void AttachMeter(MotorHost.TorqueMeterHistory source)
         { hostHistory[(int)ScopeSource.Meter] = source; }
-        internal void ShowMeterCurves()
+        internal void ShowMeterCurves(bool torqueOnly = false)
         {
-            Browser.EnableMeter();
+            Browser.EnableMeter(torqueOnly);
             PlotWindow created = null;
             int top = 8;
             foreach (var window in windows) top = Math.Max(top, window.Bottom + 8);
-            for (int i = 0; i < MotorHost.TorqueMeterHistory.Names.Length; i++)
+            for (int i = 0; i < (torqueOnly ? 1 : MotorHost.TorqueMeterHistory.Names.Length); i++)
             {
                 var key = ScopeChannel.Meter(i);
                 if (!windows.Exists(w => w.Chart.Series.Exists(line => line.Signal.Equals(key))))

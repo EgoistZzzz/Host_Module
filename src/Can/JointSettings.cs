@@ -53,9 +53,9 @@ namespace MotorHost
                 }
                 switch (Kind)
                 {
-                    case SettingKind.QueryId: return "查询总线上的关节 ID。可能有多个应答，请在上方 ID 输入框选择目标。";
+                    case SettingKind.QueryId: return "多个关节应答时，请填写目标 ID。";
                     case SettingKind.QueryMcuId: return "读取芯片的唯一标识，用于识别和记录设备。";
-                    case SettingKind.ChangeId: return "修改后保存在设备中。收到新 ID 的应答后，上位机才更新目标 ID；超时不自动重发。";
+                    case SettingKind.ChangeId: return "新 ID 按十进制填写，修改后保存在设备中。收到新 ID 的应答后，上位机才更新目标 ID；超时不自动重发。";
                     case SettingKind.SetZero: return "将当前输出轴位置保存为零点，重新上电仍生效。重复设置同一位置时，设备可能返回失败。";
                     case SettingKind.ResetId: return "当前固件的广播重置判断条件异常，指令无法生效。仅预览，不发送。";
                     case SettingKind.QueryVersion: return "读取目标关节的固件版本。设备固件需支持版本查询。";

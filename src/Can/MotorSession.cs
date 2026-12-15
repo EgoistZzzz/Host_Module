@@ -108,6 +108,11 @@ namespace MotorHost
             try
             {
                 link.Open(); link.Advance(now);
+                if (link is ChuangXinTransport)
+                {
+                    SetState(SessionState.Idle, "已连接 · " + settings.Summary + " · 等待设备应答", now);
+                    return;
+                }
                 configIndex = 0; SetState(SessionState.Configuring, "正在配置适配器…", now);
                 Write(configuration[configIndex]); nextAt = now + 40;
             }
@@ -512,7 +517,7 @@ namespace MotorHost
         }
         void CloseLink(string reason, double now)
         {
-            try { if (link != null) { try { Write("C"); } finally { link.Dispose(); } } }
+            try { if (link != null) { try { if (!(link is ChuangXinTransport)) Write("C"); } finally { link.Dispose(); } } }
             catch (Exception ex) { Log("释放串口：" + ex.Message); }
             finally { link = null; Active = null; pendingSetting = null; firmwareUpgrade = null; SetState(SessionState.Disconnected, reason, now); }
         }

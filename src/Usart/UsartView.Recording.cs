@@ -110,10 +110,60 @@ namespace MotorHost.Usart
                 ForeColor = MotorHost.UiTheme.Muted }, 2, 0);
             files.Controls.Add(cacheBar, 0, 5);
             files.Controls.Add(Heading("连接说明"), 0, 6);
-            modeNote.AutoSize = false; modeNote.MaximumSize = Size.Empty; modeNote.Margin = Padding.Empty; modeNote.Dock = DockStyle.Fill;
-            files.Controls.Add(modeNote, 0, 7); recordingLayout.Controls.Add(files, 1, 0);
+            files.Controls.Add(BuildConnectionNotes(), 0, 7); recordingLayout.Controls.Add(files, 1, 0);
             recordingLayout.SetRowSpan(files, 2);
             return recordingLayout;
+        }
+        Control BuildConnectionNotes()
+        {
+            var panel = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Margin = Padding.Empty };
+            var assembly = typeof(UsartView).Assembly;
+            var logo = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "扭矩酱" };
+            // Read the original PNG frame directly. Framework Icon.ToBitmap can misread compressed ICO entries.
+            using (var reader = new BinaryReader(assembly.GetManifestResourceStream("MotorHost.Torque.ico"))) {
+                reader.BaseStream.Position = 4;
+                int count = reader.ReadUInt16();
+                for (int i = 0; i < count; i++) {
+                    reader.BaseStream.Position = 6 + 16 * i;
+                    if (reader.ReadUInt16() != 0) continue; // ICO encodes 256 x 256 as two zero bytes.
+                    reader.BaseStream.Position += 6;
+                    int length = reader.ReadInt32();
+                    reader.BaseStream.Position = reader.ReadUInt32();
+                    using (var png = new MemoryStream(reader.ReadBytes(length)))
+                    using (var original = Image.FromStream(png))
+                        logo.Image = new Bitmap(original);
+                    break;
+                }
+            }
+            if (logo.Image == null) throw new InvalidDataException("Torque.ico 缺少 256 像素图标");
+            logo.Disposed += delegate { logo.Image.Dispose(); };
+            var version = new Label { Text = "扭矩酱  v" + assembly.GetName().Version.ToString(3),
+                ForeColor = Color.FromArgb(42, 61, 84), TextAlign = ContentAlignment.MiddleCenter };
+            var date = new Label { Text = "最后更新  " + MotorHost.Program.LastUpdated,
+                ForeColor = modeNote.ForeColor, TextAlign = ContentAlignment.MiddleCenter };
+            panel.Controls.AddRange(new Control[] { modeNote, logo, version, date });
+            EventHandler arrange = delegate {
+                float scale = MotorHost.DisplayLayout.DpiFor(panel) / 96f;
+                int gap = (int)(10 * scale), width = panel.Width;
+                int side = Math.Max(version.PreferredWidth, date.PreferredWidth) + gap;
+                bool stack = width < side + gap + (int)(218 * scale);
+                if (stack || panel.VerticalScroll.Visible) width = Math.Max(1, width - SystemInformation.VerticalScrollBarWidth);
+                int column = stack ? width : Math.Max(side, width * 43 / 100);
+                modeNote.MaximumSize = new Size(Math.Max(1, stack ? width : width - column - gap), 0);
+                var origin = panel.AutoScrollPosition;
+                modeNote.Location = origin;
+                int x = origin.X + width - column, y = origin.Y + (stack ? modeNote.PreferredHeight + gap : 0);
+                int line = Math.Max(version.PreferredHeight, date.PreferredHeight) + gap / 3;
+                int size = Math.Min(column, Math.Min((int)(168 * scale),
+                    Math.Max((int)(96 * scale), panel.Height - 2 * line - gap)));
+                logo.SetBounds(x + (column - size) / 2, y, size, size);
+                version.SetBounds(x, y + size + gap / 2, column, line);
+                date.SetBounds(x, version.Bottom, column, line);
+            };
+            panel.SizeChanged += delegate { arrange(panel, EventArgs.Empty); panel.PerformLayout(); };
+            modeNote.TextChanged += arrange;
+            panel.FontChanged += arrange;
+            return panel;
         }
         static Button AddRecordAction(TableLayoutPanel root, int index, string text, EventHandler action)
         {

@@ -231,7 +231,7 @@ namespace MotorHost
             if (state != SessionState.Disconnected) throw new Exception("断开时回车触发了连接");
             if (feedbackPosition.Text != "— / —" || feedbackSpeed.Text != "— / —" || feedbackIq.Text != "— / —")
                 throw new Exception("未发送时的反馈/参考显示错误");
-            SelectMenuItem(connectionType, 1); ConnectClick(); await WaitFor(delegate { return state == SessionState.Idle; }, "模拟连接失败");
+            SelectMenuItem(connectionType, DemoAdapter); ConnectClick(); await WaitFor(delegate { return state == SessionState.Idle; }, "模拟连接失败");
             if (canNominal.Enabled || canData.Enabled || canSerial.Enabled || canBrs.Enabled || canDefaults.Enabled)
                 throw new Exception("连接后 CAN 设置未锁定");
             PressEnterForSmoke(target); await Task.Delay(100);

@@ -15,6 +15,7 @@ namespace MotorHost.Usart
         readonly Thread thread;
         readonly string context;
         readonly bool timer;
+        readonly int columns;
         readonly DateTime started = DateTime.Now;
         SignalSample[] pending = new SignalSample[BatchSize];
         int pendingCount;
@@ -26,8 +27,10 @@ namespace MotorHost.Usart
         public long Written { get { return Interlocked.Read(ref written); } }
         public long Dropped { get { return Interlocked.Read(ref dropped); } }
 
-        internal CsvRecorder(string path, string description, bool useTimer)
+        internal CsvRecorder(string path, string description, bool useTimer, int channels = WireProtocol.MaxChannels)
         {
+            if (channels < 1 || channels > WireProtocol.MaxChannels) throw new ArgumentOutOfRangeException("channels");
+            columns = channels;
             PathName = path;
             context = description;
             timer = useTimer;
@@ -61,7 +64,7 @@ namespace MotorHost.Usart
             {
                 using (var writer = new StreamWriter(stream, new UTF8Encoding(true), 65536))
                 {
-                    CsvData.Header(writer, WireProtocol.MaxChannels, timer, true);
+                    CsvData.Header(writer, columns, timer, true);
                     foreach (SignalSample[] batch in queue.GetConsumingEnumerable())
                     {
                         int i = 0;
@@ -79,7 +82,7 @@ namespace MotorHost.Usart
                                 previous = sample.Index;
                                 sample.Seconds -= origin;
                                 sample.Index = unchecked(sample.Index - firstIndex);
-                                CsvData.Write(writer, sample, WireProtocol.MaxChannels, timer, true);
+                                CsvData.Write(writer, sample, columns, timer, true);
                                 rows++;
                             }
                             Interlocked.Exchange(ref written, stream.Position);

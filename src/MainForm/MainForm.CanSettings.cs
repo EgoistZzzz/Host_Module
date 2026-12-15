@@ -13,6 +13,54 @@ namespace MotorHost
         readonly TextBox softwareSpeed = new TextBox(), softwareCurrent = new TextBox();
         readonly Button canDefaults = new MotorHost.UiButton();
         readonly Label canSettingsHint = new Label();
+        readonly ComboBox usbChoice = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        bool detectingCan;
+        Task<string> canDetection;
+        async void DetectCan()
+        {
+            if (detectingCan || state != SessionState.Disconnected) return;
+            var config = ReadCanSettings();
+            bool usb = config.IsChuangXin;
+            string port = ports.Text;
+            string title = usb ? "CANFD分析仪" : "CAN 适配器";
+            var action = MessageBox.Show(this, usb ?
+                "是否自动查找电机所在的通道？\r\n\r\n" +
+                "是：依次向 CAN1 和 CAN2 各查询一次 ID，自动填入唯一的目标 ID。\r\n" +
+                "否：只检测 USB 分析仪，不向总线发帧。\r\n\r\n" +
+                "请确认两路都允许查询，且协议、速率匹配。" +
+                (config.Profile.Fd ? "" : "经典 CAN 每路请只接一个关节。") +
+                "\r\n" + config.BusSummary :
+                "已找到 " + port + "。是否按当前速率打开 CAN 总线，查询并自动填入唯一的目标 ID？\r\n" +
+                (config.Profile.Fd ? "" : "经典 CAN 请只接一个关节。\r\n") + config.BusSummary,
+                title, usb ? MessageBoxButtons.YesNoCancel : MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (action == DialogResult.Cancel || (!usb && action != DialogResult.Yes) || closing) return;
+            bool probe = action == DialogResult.Yes;
+            detectingCan = true;
+            refresh.Text = "检测中";
+            UpdateControls();
+            try
+            {
+                int first = -1, targetId = 0;
+                canDetection = Task.Run(() => !usb ? ChuangXinTransport.FindSerialId(port, config, out targetId) :
+                    probe ? ChuangXinTransport.FindChannel(config, out first, out targetId) :
+                    ChuangXinTransport.Detect());
+                string message = await canDetection;
+                if (closing || IsDisposed || Disposing) return;
+                if (first >= 0) usbChoice.SelectedIndex = first;
+                if (targetId > 0) jointId.Value = targetId;
+                MessageBox.Show(this, message, title);
+            }
+            catch (Exception ex)
+            {
+                if (!closing && !IsDisposed && !Disposing) MessageBox.Show(this, ex.Message, title + "检测失败");
+            }
+            finally
+            {
+                detectingCan = false;
+                canDetection = null;
+                if (!closing && !IsDisposed && !Disposing) { refresh.Text = usb ? "检测" : "查找"; UpdateControls(); }
+            }
+        }
         bool resettingCanSettings;
         TableLayoutPanel canSettingsGrid;
         readonly Label canFrameFormat = LabelFor("");
@@ -20,7 +68,8 @@ namespace MotorHost
         {
             return new CanConnectionSettings(SelectedProtocol.Fd ? CanConnectionSettings.NominalRates[canNominal.SelectedIndex] : 1000000,
                 CanConnectionSettings.DataRates[canData.SelectedIndex], CanConnectionSettings.SerialRates[canSerial.SelectedIndex],
-                SelectedProtocol.Fd && canBrs.SelectedIndex == 1, SelectedProtocol);
+                SelectedProtocol.Fd && canBrs.SelectedIndex == 1, SelectedProtocol,
+                connectionType.SelectedIndex == CanFdAdapter ? usbChoice.SelectedIndex : -1);
         }
         void ResetCanSettings()
         {
@@ -54,7 +103,7 @@ namespace MotorHost
             grid.Controls.Add(LabelFor("帧格式"), 0, 0); grid.Controls.Add(canFrameFormat, 1, 0);
             grid.Controls.Add(LabelFor("仲裁域速率"), 0, 1); grid.Controls.Add(Choice(canNominal), 1, 1);
             grid.Controls.Add(LabelFor("数据域速率"), 0, 2); grid.Controls.Add(Choice(canData), 1, 2);
-            grid.Controls.Add(LabelFor("BRS 速率切换"), 0, 3); grid.Controls.Add(Choice(canBrs), 1, 3);
+            grid.Controls.Add(LabelFor("速率切换 (BRS)"), 0, 3); grid.Controls.Add(Choice(canBrs), 1, 3);
             grid.Controls.Add(LabelFor("串口波特率"), 0, 4); grid.Controls.Add(Choice(canSerial), 1, 4);
             grid.Controls.Add(LabelFor("经典反馈布局"), 0, 5); grid.Controls.Add(Choice(classicFeedback), 1, 5);
             grid.Controls.Add(LabelFor("软件限速 (rpm)"), 0, 6); grid.Controls.Add(Edit(softwareSpeed, "100"), 1, 6);
@@ -83,15 +132,17 @@ namespace MotorHost
             classicFeedback.Enabled = offline && !SelectedProtocol.Fd;
             ShowCanSettingRow(2, SelectedProtocol.Fd);
             ShowCanSettingRow(3, SelectedProtocol.Fd);
+            ShowCanSettingRow(4, connectionType.SelectedIndex != CanFdAdapter);
             ShowCanSettingRow(5, !SelectedProtocol.Fd);
-            canFrameFormat.Text = (SelectedProtocol.Fd ? "CAN FD" : "经典 CAN 2.0B") + "\r\n标准帧 (11 位)";
+            canFrameFormat.Text = (SelectedProtocol.Fd ? "CAN FD" : "经典 CAN 2.0B") + " · 标准帧 (11 位)";
             canSettingsHint.Text = (offline ? "下次连接时生效；连接后锁定参数。" : "连接参数已锁定，断开后可修改。") +
                 "\r\n目标关节需与所选速率一致。" + (SelectedProtocol.Fd ? "\r\nBRS 关闭时，数据段不切换速率。" : "\r\nE V1.2 固定 1 Mbit/s。反馈布局按设备说明选择。");
         }
         void ShowCanSettingRow(int row, bool visible)
         {
             if (canSettingsGrid == null) return;
-            canSettingsGrid.RowStyles[row].Height = visible ? 36 * LayoutDpi / 96f : 0;
+            if ((canSettingsGrid.RowStyles[row].Height > 0) != visible)
+                canSettingsGrid.RowStyles[row].Height = visible ? DisplayLayout.Pixels(36, LayoutDpi) : 0;
             foreach (Control child in canSettingsGrid.Controls)
                 if (canSettingsGrid.GetRow(child) == row) child.Visible = visible;
         }

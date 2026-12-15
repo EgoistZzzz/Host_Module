@@ -21,6 +21,18 @@ namespace MotorHost.Usart
         bool deletingCapture;
 
         string StagingDirectory { get { return Path.Combine(ResultDirectory, "staged"); } }
+        internal CsvRecorder StartMeterCsv(int mode)
+        {
+            var name = Path.GetFileNameWithoutExtension(StagedUsartCapture.NewPath(StagingDirectory, true));
+            string channels = mode == 2 ? "CH0=Nm" : "CH0=Nm\r\nCH1=rpm\r\nCH2=kW";
+            return new CsvRecorder(Path.Combine(StagingDirectory, name + "_扭矩仪" + mode + ".csv"),
+                "source=torque_meter\r\nmode=" + mode + "\r\n" + channels, false, mode == 2 ? 1 : 3);
+        }
+
+        internal void ShowMeterCsv(string path)
+        {
+            if (!closing && !IsDisposed) ReloadStagedCaptures(path);
+        }
 
         sealed class CaptureItem
         {

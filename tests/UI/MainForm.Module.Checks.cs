@@ -232,7 +232,7 @@ namespace MotorHost
             usart.SaveVerificationReport(Path.Combine(output, "usart-verification.txt"));
 
             // Disconnect USART while CAN keeps running, then replay the deterministic DSL fixture.
-            SelectMenuItem(connectionType, 1); ConnectClick();
+            SelectMenuItem(connectionType, DemoAdapter); ConnectClick();
             await WaitFor(delegate { return state == SessionState.Idle; }, "CAN 重连失败");
             StartClick(); await WaitFor(delegate { return state == SessionState.Running; }, "CAN 重启失败");
             await Task.Run(delegate { usart.Receiver.Stop(); });
@@ -389,7 +389,7 @@ namespace MotorHost
         {
             var button = ScopeControl<Button>(usart.ConnectionBar, "UsartConnect");
             var source = ScopeControl<ComboBox>(usart.ConnectionBar, "DataSource");
-            SelectMenuItem(connectionType, 1); ConnectClick();
+            SelectMenuItem(connectionType, DemoAdapter); ConnectClick();
             await WaitFor(delegate { return state == SessionState.Idle; }, "按钮测试 CAN 模拟连接失败");
             duration.Text = "0"; StartClick();
             await WaitFor(delegate { return state == SessionState.Running; }, "按钮测试 CAN 模拟运行失败");

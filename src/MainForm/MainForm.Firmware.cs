@@ -53,33 +53,92 @@ namespace MotorHost
                 StartPosition = FormStartPosition.CenterParent,
                 FormBorderStyle = FormBorderStyle.FixedDialog,
                 MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false,
-                ClientSize = new Size(480, 245),
-                Font = Font, AutoScaleMode = AutoScaleMode.Dpi, AutoScaleDimensions = new SizeF(96, 96)
+                Font = connectionHub.Font, AutoScaleMode = AutoScaleMode.None,
+                BackColor = UiTheme.Surface, ShowIcon = false
             })
             {
-                var grid = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 2 };
-                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
-                grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-                foreach (int height in new[] { 64, 34, 40, 46, 36 }) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
-                var summary = LabelFor("关节 " + targetId + " · " + SelectedProtocol.Name + "\r\n" + file +
-                    "\r\n传输 " + image.Length + " 字节 · CRC16 0x" + image.Crc.ToString("X4"));
-                grid.Controls.Add(summary, 0, 0); grid.SetColumnSpan(summary, 2);
-                grid.Controls.Add(LabelFor("目标版本号"), 0, 1);
-                var versionInput = new TextBox { Name = "FirmwareTargetVersion", Text = detected ?? nameVersion,
-                    ReadOnly = detected != null, Dock = DockStyle.Fill, MaxLength = 11 };
-                grid.Controls.Add(versionInput, 1, 1);
-                var versionSource = LabelFor(source);
-                grid.Controls.Add(versionSource, 0, 2); grid.SetColumnSpan(versionSource, 2);
-                var instruction = LabelFor(connectionType.SelectedIndex == 1
-                    ? "当前是模拟演示。"
-                    : "请确认目标已停机、总线仅连接该关节，升级期间保持供电。");
-                grid.Controls.Add(instruction, 0, 3); grid.SetColumnSpan(instruction, 2);
-                var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
-                var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, AutoSize = true };
-                var confirm = new Button { Text = "开始升级", AutoSize = true };
-                buttons.Controls.Add(confirm); buttons.Controls.Add(cancel);
-                grid.Controls.Add(buttons, 0, 4); grid.SetColumnSpan(buttons, 2);
-                dialog.Controls.Add(grid); dialog.CancelButton = cancel;
+                var area = Screen.FromControl(this).WorkingArea;
+                Func<int,int> px = value => DisplayLayout.Pixels(value, LayoutDpi);
+                int width = Math.Min(px(448), area.Width - px(32));
+                int pad = px(16), gap = px(8), line = dialog.Font.Height;
+                int labelWidth = TextRenderer.MeasureText("目标版本号", dialog.Font).Width + gap;
+                int valueWidth = width - 2 * pad - labelWidth;
+                var body = new Panel { AutoScroll = true, Dock = DockStyle.Fill };
+                int y = pad;
+                Action<string,string> addRow = (key, value) =>
+                {
+                    int height = Math.Max(line, TextRenderer.MeasureText(value, dialog.Font,
+                        new Size(valueWidth - gap, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height);
+                    var caption = new Label { Text = key, ForeColor = UiTheme.Muted, TextAlign = ContentAlignment.MiddleLeft };
+                    caption.SetBounds(pad, y, labelWidth, line + 2);
+                    var content = new Label { Text = value, UseMnemonic = false, ForeColor = UiTheme.Ink };
+                    content.SetBounds(pad + labelWidth, y, valueWidth, height + 2);
+                    body.Controls.Add(caption); body.Controls.Add(content);
+                    y += height + gap;
+                };
+                addRow("目标关节", "ID " + targetId + "   ·   CANFD");
+                // A continuous filename may have no legal word break. Wrap only the displayed copy.
+                var lines = new System.Text.StringBuilder();
+                var elements = System.Globalization.StringInfo.GetTextElementEnumerator(file);
+                string current = "";
+                while (elements.MoveNext())
+                {
+                    string element = elements.GetTextElement();
+                    if (current.Length > 0 && TextRenderer.MeasureText(current + element, dialog.Font,
+                        Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width > valueWidth - gap)
+                    {
+                        lines.AppendLine(current);
+                        current = "";
+                    }
+                    current += element;
+                }
+                addRow("固件文件", lines.Append(current).ToString());
+                addRow("传输信息", image.Length.ToString("N0") + " 字节    ·    CRC16  0x" + image.Crc.ToString("X4"));
+                y += gap;
+                var versionInput = new TextBox { Name = "FirmwareTargetVersion",
+                    ReadOnly = detected != null, MaxLength = 11, TabStop = detected == null };
+                var field = Edit(versionInput, detected ?? nameVersion);
+                field.Dock = DockStyle.None;
+                int fieldHeight = Math.Max(px(32), line + gap);
+                field.SetBounds(pad + labelWidth, y, valueWidth, fieldHeight);
+                var target = new Label { Text = "目标版本号", ForeColor = UiTheme.Ink, TextAlign = ContentAlignment.MiddleLeft };
+                target.SetBounds(pad, y, labelWidth, fieldHeight);
+                body.Controls.Add(target); body.Controls.Add(field);
+                y += fieldHeight + gap;
+                Action<string,bool> note = (message, warning) =>
+                {
+                    int inset = warning ? gap : 0;
+                    var label = new Label { Text = message, UseMnemonic = false, Padding = new Padding(inset),
+                        ForeColor = warning ? Color.FromArgb(133, 77, 14) : UiTheme.Muted,
+                        BackColor = warning ? Color.FromArgb(255, 248, 230) : UiTheme.Surface };
+                    int height = TextRenderer.MeasureText(message, dialog.Font,
+                        new Size(width - pad * 2 - inset * 2 - gap, int.MaxValue),
+                        TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 2 * inset + 2;
+                    label.SetBounds(pad, y, width - 2 * pad, height);
+                    body.Controls.Add(label);
+                    y += height + gap;
+                };
+                note(source, detected != null && nameVersion.Length > 0 && nameVersion != detected);
+                bool demo = connectionType.SelectedIndex == DemoAdapter;
+                note(demo ? "模拟演示，不会写入实际设备。" :
+                    "请确认目标已停机，总线仅连接该关节。升级期间请保持供电。", !demo);
+                int buttonHeight = Math.Max(px(34), line + gap);
+                var buttons = new Panel { Dock = DockStyle.Bottom, Height = buttonHeight + pad + gap };
+                var cancel = new UiButton { DialogResult = DialogResult.Cancel };
+                var confirm = new UiButton();
+                ButtonStyle(cancel, "取消", UiTheme.Surface);
+                cancel.ForeColor = UiTheme.Ink; cancel.FlatAppearance.BorderColor = UiTheme.Border;
+                cancel.FlatAppearance.BorderSize = 1;
+                ButtonStyle(confirm, "开始升级", UiTheme.Accent);
+                cancel.Dock = confirm.Dock = DockStyle.None;
+                confirm.SetBounds(width - pad - px(100), gap, px(100), buttonHeight);
+                cancel.SetBounds(confirm.Left - gap - px(80), gap, px(80), buttonHeight);
+                buttons.Controls.Add(cancel); buttons.Controls.Add(confirm);
+                int maxHeight = area.Height - px(80);
+                dialog.ClientSize = new Size(width + (y + buttons.Height > maxHeight ? SystemInformation.VerticalScrollBarWidth : 0),
+                    Math.Min(maxHeight, y + buttons.Height));
+                dialog.Controls.Add(body); dialog.Controls.Add(buttons); dialog.CancelButton = cancel;
+                dialog.ActiveControl = detected == null ? (Control)versionInput : cancel;
                 byte[] version = null;
                 confirm.Click += delegate
                 {

@@ -2,12 +2,17 @@ using System;
 using System.IO;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyTitle("扭矩酱")]
+[assembly: System.Reflection.AssemblyProduct("扭矩酱")]
+[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace MotorHost
 {
     public static class Program
     {
+        internal const string LastUpdated = "2026-12-15";
+
         [STAThread]
         public static int Main(string[] args)
         {

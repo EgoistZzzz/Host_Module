@@ -24,10 +24,21 @@ namespace MotorHost.Usart
             if (feedback == null) feedback = AddHostSignals("CAN 反馈", "CanFeedbackSignals", CanFeedbackHistory.Names,
                 ScopeChannel.Feedback, feedbackValues, "CAN 实际收到的运动反馈，可拖入图窗；使用电脑接收时刻近似对齐。");
         }
-        internal void EnableMeter()
+        internal void EnableMeter(bool torqueOnly = false)
         {
             if (meter == null) meter = AddHostSignals("扭矩功率仪", "TorqueMeterSignals", TorqueMeterHistory.Names,
                 ScopeChannel.Meter, meterValues, "可拖入图窗；按电脑接收时刻近似对齐。");
+            int count = torqueOnly ? 1 : TorqueMeterHistory.Names.Length;
+            if (meter.Nodes.Count != count)
+            {
+                while (meter.Nodes.Count > count) meter.Nodes.RemoveAt(meter.Nodes.Count - 1);
+                while (meter.Nodes.Count < count) {
+                    int i = meter.Nodes.Count;
+                    meter.Nodes.Add(new TreeNode(TorqueMeterHistory.Names[i]) {
+                        Tag = ScopeChannel.Meter(i), ToolTipText = meter.Nodes[0].ToolTipText });
+                }
+                ApplyDisplayScale(DisplayLayout.DpiFor(this));
+            }
             hostGroups.ScrollControlIntoView(meter.Parent);
         }
 

@@ -16,13 +16,18 @@ namespace MotorHost
         public static CanConnectionSettings Default { get { return new CanConnectionSettings(1000000, 5000000, 1000000, false); } }
         public readonly int NominalBitRate, DataBitRate, SerialBaudRate;
         public readonly bool Brs;
+        public readonly int UsbChannel;
+        public bool IsChuangXin { get { return UsbChannel >= 0; } }
         public readonly MotorProfile Profile;
         public CanConnectionSettings(int nominalBitRate, int dataBitRate, int serialBaudRate, bool brs)
             : this(nominalBitRate, dataBitRate, serialBaudRate, brs, MotorProfile.CiH408) { }
-        public CanConnectionSettings(int nominalBitRate, int dataBitRate, int serialBaudRate, bool brs, MotorProfile profile)
+        public CanConnectionSettings(int nominalBitRate, int dataBitRate, int serialBaudRate, bool brs, MotorProfile profile, int usbChannel = -1)
         {
             if (profile == null) throw new ArgumentNullException("profile");
             if (!profile.Fd && brs) throw new ArgumentException("CAN 2.0B 不支持 BRS。");
+            if (usbChannel < -1 || usbChannel > 1)
+                throw new ArgumentException("请选择CANFD分析仪和通道。");
+            UsbChannel = usbChannel;
             Profile = profile;
             if (Array.IndexOf(nominalRates, nominalBitRate) < 0 || Array.IndexOf(dataRates, dataBitRate) < 0 ||
                 Array.IndexOf(serialRates, serialBaudRate) < 0) throw new ArgumentException("请选择列表中支持的 CAN / 串口速率。");
@@ -41,10 +46,15 @@ namespace MotorHost
         public static string RateText(int rate)
         { return rate >= 1000000 ? (rate / 1000000.0).ToString("0.###", CultureInfo.InvariantCulture) + " Mbit/s" :
                 (rate / 1000.0).ToString("0.###", CultureInfo.InvariantCulture) + " kbit/s"; }
-        public string Summary
+        public string BusSummary
         {
             get { return Profile.Name + " · 标准帧 · 仲裁 " + RateText(NominalBitRate) +
-                (Profile.Fd ? " · 数据 " + RateText(DataBitRate) + " · BRS " + (Brs ? "开启" : "关闭") : "") + " · 串口 " + SerialBaudRate + " 8N1"; }
+                (Profile.Fd ? " · 数据 " + RateText(DataBitRate) + " · BRS " + (Brs ? "开启" : "关闭") : ""); }
+        }
+        public string Summary
+        {
+            get { return BusSummary +
+                (IsChuangXin ? " · CANFD分析仪 CAN" + (UsbChannel + 1) : " · 串口 " + SerialBaudRate + " 8N1"); }
         }
     }
 }

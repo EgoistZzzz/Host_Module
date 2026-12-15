@@ -14,7 +14,7 @@ namespace MotorHost
             tabs.SelectedIndex = 1;
             if (firmwareUpgradeButton.Enabled) throw new Exception("断开时升级按钮仍可用");
             jointId.Value = 1;
-            SelectMenuItem(connectionType, 1);
+            SelectMenuItem(connectionType, DemoAdapter);
             ConnectClick();
             await WaitFor(delegate { return state == SessionState.Idle && firmwareUpgradeButton.Enabled; }, "升级模拟连接失败");
             var bytes = new byte[] { 0x00, 0x20, 0x00, 0x20, 0x09, 0x00, 0x04, 0x08, 0x00, 0xBF, 0x70, 0x47 };

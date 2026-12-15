@@ -362,6 +362,120 @@ public static class HostTests
     {
         try
         {
+            Test("Mode 0 captured COM7 frame, alignment, CRC and scale", delegate {
+                byte[] raw = {0, 8, 3, 230, 0, 156};
+                var stats = new MeterQuality();
+                var decoder = new MeterStreamDecoder(1, 3, 0, stats);
+                var readings = new List<TorqueReading>();
+                decoder.Feed(new byte[]{17}, 1, readings.Add);
+                for (int i = 0; i < 3; i++)
+                    foreach (byte b in raw) decoder.Feed(new[]{b}, 1, readings.Add);
+                Assert(decoder.Matched && readings.Count == 2, "mode 0 detection");
+                Equal(readings[0].TorqueNm, .8);
+                Equal(readings[0].SpeedRpm, .998);
+                raw[4] ^= 1;
+                decoder.Feed(raw, 6, readings.Add);
+                Equal(stats.Errors, 1L);
+                Equal(readings.Count, 2);
+                raw[0] = 255; raw[1] = 248;
+                int crc = TorqueMeterDecoder.Crc(raw, 4);
+                raw[4] = (byte)crc; raw[5] = (byte)(crc >> 8);
+                for (int i = 0; i < 3; i++) decoder.Feed(raw, 6, readings.Add);
+                Equal(readings[readings.Count - 1].TorqueNm, -.8);
+            });
+            Test("Mode 2 signed ASCII, no invented speed or power, reject corrupt text", delegate {
+                var decoder = new MeterStreamDecoder(0, 0, 2);
+                var readings = new List<TorqueReading>();
+                byte[] line = System.Text.Encoding.ASCII.GetBytes("   +0.0\r");
+                for (int i = 0; i < 6; i++) decoder.Feed(line, line.Length, null);
+                Assert(decoder.Matched, "mode 2 detection");
+                foreach (byte b in System.Text.Encoding.ASCII.GetBytes("  -12.3\r  -1x.3\r"))
+                    decoder.Feed(new[]{b}, 1, readings.Add);
+                Equal(readings.Count, 1);
+                Equal(readings[0].TorqueNm, -12.3);
+                Assert(double.IsNaN(readings[0].SpeedRpm) && double.IsNaN(readings[0].PowerKw), "missing channels");
+            });
+            Test("Mode 3 decodes signed 24-bit torque, unsigned rpm, decimal scales and power", delegate {
+                byte[] raw = { 255, 255, 144, 0, 23, 112, 0, 0 };
+                int crc = TorqueMeterDecoder.Crc(raw, 6);
+                raw[6] = (byte)crc; raw[7] = (byte)(crc >> 8);
+                var parser = new MeterStreamDecoder(1, 1);
+                var values = new List<TorqueReading>();
+                parser.Feed(new byte[]{0xAB, 0xDE}, 2, values.Add);
+                parser.Feed(raw, 8, values.Add);
+                Equal(values.Count, 0);
+                foreach (byte b in raw) parser.Feed(new[]{b}, 1, values.Add);
+                Equal(values.Count, 1);
+                Equal(values[0].TorqueNm, -11.2);
+                Equal(values[0].SpeedRpm, 600.0);
+                Assert(Math.Abs(values[0].PowerKw + 11.2 * 600 * Math.PI / 30000) < 1e-8, "derived kW");
+                Equal(parser.SkippedBytes, 2L);
+                raw[0] ^= 1;
+                parser.Feed(raw, 8, values.Add);
+                raw[0] ^= 1;
+                parser.Feed(raw, 8, values.Add); parser.Feed(raw, 8, values.Add);
+                Equal(values.Count, 2);
+            });
+            Test("Mode 3 passive discovery accepts three consecutive CRC frames only", delegate {
+                byte[] raw = {0, 0, 0, 0, 0, 0, 0, 0};
+                int crc = TorqueMeterDecoder.Crc(raw, 6);
+                raw[6] = (byte)crc; raw[7] = (byte)(crc >> 8);
+                var probe = new ProbeResponse();
+                Assert(!probe.Feed(ProbeKind.MeterStream, raw, 8), "early match");
+                Assert(!probe.Feed(ProbeKind.MeterStream, raw, 8), "early match");
+                Assert(probe.Feed(ProbeKind.MeterStream, raw, 8), "three frames");
+            });
+            Test("ChuangXin probe ignores echoes, wrong protocol, invalid IDs and unrelated frames", delegate {
+                var fd = new SettingCommand(SettingKind.QueryId, 1, 1, MotorProfile.CiH408);
+                var classic = new SettingCommand(SettingKind.QueryId, 1, 1, MotorProfile.Can20B);
+                Equal(ChuangXinTransport.QueryReplyId(fd, "b00028007"), 7);
+                Equal(ChuangXinTransport.QueryReplyId(fd, "d000280FF"), 255);
+                Equal(ChuangXinTransport.QueryReplyId(classic, "t7FF8FFFF010009000000"), 9);
+                foreach (var line in new[] { "d00028000", "d00128001", "t00028001", "t7FF8FFFF010000000000",
+                    "d000280", fd.Frame().ToSlcan(), classic.Frame().ToSlcan() })
+                {
+                    Equal(ChuangXinTransport.QueryReplyId(fd, line), 0);
+                    Equal(ChuangXinTransport.QueryReplyId(classic, line), 0);
+                }
+            });
+            Test("ChuangXin probe selects only one unambiguous responding channel", delegate {
+                Equal(ChuangXinTransport.UniqueChannel(new List<int>(), false), -1);
+                Equal(ChuangXinTransport.UniqueChannel(new List<int>{0}, false), 0);
+                Equal(ChuangXinTransport.UniqueChannel(new List<int>{1}, false), 1);
+                Equal(ChuangXinTransport.UniqueChannel(new List<int>{0,1}, false), -1);
+                Equal(ChuangXinTransport.UniqueChannel(new List<int>{1}, true), -1);
+            });
+            Test("Auto-fill only a unique motor ID for both protocols", delegate {
+                Equal(ChuangXinTransport.UniqueId(new SortedSet<int>()), 0);
+                Equal(ChuangXinTransport.UniqueId(new SortedSet<int>{7,7}), 7);
+                Equal(ChuangXinTransport.UniqueId(new SortedSet<int>{7,9}), 0);
+                foreach (var profile in MotorProfile.All)
+                using (var link = new SimulatedTransport(profile))
+                {
+                    var config = new CanConnectionSettings(1000000, 5000000, 1000000, false, profile);
+                    link.Open();
+                    foreach (var command in config.ConfigurationCommands) link.WriteLine(command);
+                    var ids = new SortedSet<int>();
+                    ChuangXinTransport.QueryIds(link, config, ids);
+                    Equal(ChuangXinTransport.UniqueId(ids), 1);
+                }
+            });
+            Test("ChuangXin native layout, standard ID, BRS and byte count", delegate {
+                foreach (int len in new[] { 0, 8, 12, 16, 20, 24, 32, 48, 64 })
+                {
+                    bool fd = len != 8;
+                    byte[] p = new byte[len];
+                    if (len > 0) p[len-1] = 0xA5;
+                    var frame = new CanFrame(0x621, p, fd, fd);
+                    var raw = ChuangXinTransport.Encode(frame);
+                    Assert(raw.Length == (fd ? 76 : 20) && raw[4] == len && raw[5] == (fd ? 1 : 0), "native header");
+                    Equal(ChuangXinTransport.Decode(raw, 0, fd).ToSlcan(), frame.ToSlcan());
+                    raw[3] = 0x80;
+                    Assert(ChuangXinTransport.Decode(raw, 0, fd) == null, "extended ID");
+                    raw[3] = 0; raw[4] = 9;
+                    Assert(ChuangXinTransport.Decode(raw, 0, fd) == null, "invalid length");
+                }
+            });
             Test("COM menu labels preserve device names and omit duplicate port suffixes", delegate {
                 Equal(SerialPortChoice.Label("COM8", "USB Serial Port (COM8)"), "COM8  —  USB Serial Port");
                 Equal(SerialPortChoice.Label("COM10", "USB-CAN"), "COM10  —  USB-CAN");

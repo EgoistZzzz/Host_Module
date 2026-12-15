@@ -13,11 +13,11 @@ foreach ($name in @('.gitignore','.gitattributes','.editorconfig','README.md','C
 }
 foreach ($name in @('LICENSE','LICENSE.md','LICENSE.txt','COPYING','NOTICE')) { if (Test-Path -LiteralPath (Join-Path $projectRoot $name)) { $null = $paths.Add($name) } }
 $rules = @{
-    'src' = '\.cs$'
+    'src' = '\.cs$|^src/Assets/(Torque\.ico|CanWaiting\.png|UsartEmpty\.png)$'
     '.github' = '\.(yml|yaml|md)$'
     'native' = '(^|/)(Cargo\.toml|Cargo\.lock|REFERENCE\.md|LICENSE[^/]*|COPYING[^/]*)$|\.rs$'
     'tests' = '(^tests/[^/]+\.(cs|py)$)|(^tests/(CAN|USART|UI)/[^/]+\.cs$)|(^tests/data/[^/]+$)'
-    'docs' = '^docs/([^/]+\.md|images/[^/]+\.png)$'
+    'docs' = '^docs/([^/]+\.md|images/[^/]+\.(png|jpg))$'
     'tools' = '^tools/[^/]+\.ps1$'
 }
 foreach ($folder in $rules.Keys) {

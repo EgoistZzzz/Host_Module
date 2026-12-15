@@ -122,8 +122,9 @@ namespace MotorHost
                 profile = settings.Profile;
                 simulationSession = simulation; CloseLog(); appliedLogging = automaticLogging;
                 if (appliedLogging) OpenLog();
-                Publish("notice", (simulation ? "模拟演示：不会打开串口。" : "连接 " + port + "；") + settings.Summary);
-                session.Connect(simulation ? (ICanTransport)new SimulatedTransport(settings.Profile) : new SerialTransport(port, settings.SerialBaudRate), id, now, settings);
+                Publish("notice", (simulation ? "模拟演示：不会打开串口。" : settings.IsChuangXin ? "连接 " : "连接 " + port + "；") + settings.Summary);
+                session.Connect(simulation ? (ICanTransport)new SimulatedTransport(settings.Profile) :
+                    settings.IsChuangXin ? (ICanTransport)new ChuangXinTransport(settings) : new SerialTransport(port, settings.SerialBaudRate), id, now, settings);
             });
         }
         public void Start(MotionCommand command) { selectedId = command.JointId; Post(delegate(double now) { session.Start(command, now); }); }

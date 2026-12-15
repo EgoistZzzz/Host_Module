@@ -74,9 +74,7 @@ namespace MotorHost
             protected override void OnMouseLeave(EventArgs e) { _hovered = false; Invalidate(); base.OnMouseLeave(e); }
             public Rectangle CaptionBounds
             {
-                get { return new Rectangle(Padding.Left + 1, Padding.Top + 1,
-                    Math.Max(0, ClientSize.Width - Padding.Horizontal - DisplayLayout.Pixels(18, DisplayLayout.DpiFor(this))),
-                    Math.Max(0, ClientSize.Height - Padding.Vertical - 2)); }
+                get { return ChoiceTextBounds(this); }
             }
             public override Size GetPreferredSize(Size proposedSize)
             {
@@ -97,7 +95,7 @@ namespace MotorHost
                 using (var path = UiTheme.RoundedPath(bounds, UiTheme.RadiusInput))
                 using (var pen = new Pen(border, 1f))
                     g.DrawPath(pen, path);
-                UiNumericStyle.DrawArrow(g, this, Width - 1 - DisplayLayout.Pixels(22, DisplayLayout.DpiFor(this)) / 2, Height / 2, false);
+                UiNumericStyle.DrawArrow(g, this, Width - 1 - (DisplayLayout.Pixels(22, DisplayLayout.DpiFor(this)) + 1) / 2, Height / 2, false);
                 TextRenderer.DrawText(g, Text, Font, CaptionBounds,
                     Enabled ? UiTheme.Ink : UiTheme.Muted,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
@@ -415,14 +413,16 @@ namespace MotorHost
                     connectionHub.SetCellPosition(usartBadge, new TableLayoutPanelCellPosition(tall ? 0 : 1, tall ? 2 : 1));
                     connectionHub.SetCellPosition(canConnection, new TableLayoutPanelCellPosition(tall ? 1 : 2, tall ? 1 : 0));
                     connectionHub.SetCellPosition(usart.ConnectionBar, new TableLayoutPanelCellPosition(tall ? 1 : 2, tall ? 2 : 1));
-                    connectionHub.SetColumnSpan(canConnection, tall ? 3 : 1);
-                    connectionHub.SetColumnSpan(usart.ConnectionBar, tall ? 3 : 1);
+                    connectionHub.SetColumnSpan(canConnection, tall ? 4 : 1);
+                    connectionHub.SetColumnSpan(usart.ConnectionBar, tall ? 4 : 1);
                     connectionHub.SetRowSpan(globalStop, tall ? 1 : 2);
+                    connectionHub.SetRowSpan(controlPanelButton, tall ? 1 : 2);
                     canConnectionHeight = usartConnectionHeight = 0;
                 }
-                ResizeHubColumn(0, tall ? 76 : compact ? 138 : 148);
+                ResizeHubColumn(0, tall ? 76 : compact ? 96 : 98);
                 ResizeHubColumn(1, tall ? 0 : compact ? 76 : 82);
-                ResizeHubColumn(3, 84);
+                ResizeHubColumn(3, 86);
+                ResizeHubColumn(4, 84);
                 MeasureConnectionRows();
             }
             finally { connectionHub.ResumeLayout(); }
@@ -449,6 +449,65 @@ namespace MotorHost
             if (connectionHub.RowStyles[2].Height != third) connectionHub.RowStyles[2].Height = third;
             if (connectionRoot.RowStyles[0].Height != required) connectionRoot.RowStyles[0].Height = required;
         }
+        // Hidden tabs can miss WinForms scaling. Recompute from the current font and DPI
+        // before sizing the scrollable left panel, including wrapped help and frame text.
+        void FitSettingsGrid(TableLayoutPanel grid, int width)
+        {
+            bool can = grid == canSettingsGrid;
+            if (!can && grid != settingHint.Parent) return;
+            int dpi = LayoutDpi;
+            int gap = DisplayLayout.Pixels(8, dpi);
+            int column = 0;
+            foreach (Control c in grid.Controls)
+                if (c is Label && grid.GetColumn(c) == 0 && grid.GetColumnSpan(c) == 1)
+                    column = Math.Max(column, TextRenderer.MeasureText(c.Text, c.Font).Width + gap);
+            column = Math.Min(column, width / 2);
+            grid.SuspendLayout();
+            try
+            {
+                grid.ColumnStyles[0].Width = column;
+                if (!can)
+                {
+                    bool changeId = SelectedSettingKind == SettingKind.ChangeId;
+                    foreach (Control c in grid.Controls)
+                        if (grid.GetRow(c) == 1) c.Visible = changeId;
+                    executeSetting.Text = changeId ? "修改 ID" : SelectedSettingKind == SettingKind.SetZero ? "设置零点" : "发送查询";
+                    var actions = (TableLayoutPanel)executeSetting.Parent;
+                    actions.ColumnStyles[1].Width = SelectedProtocol.Fd ? 42 : 0;
+                    actions.ColumnStyles[0].Width = SelectedProtocol.Fd ? 58 : 100;
+                    settingResult.Parent.Padding = new Padding(gap);
+                }
+                Label hint = can ? canSettingsHint : settingHint;
+                Func<Label, int, int> height = (label, available) =>
+                    TextRenderer.MeasureText(label.Text, label.Font,
+                        new Size(Math.Max(1, available - label.Margin.Horizontal - label.Padding.Horizontal - gap), int.MaxValue),
+                        TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height +
+                        label.Padding.Vertical + label.Margin.Vertical + gap;
+                int row = Math.Max(DisplayLayout.Pixels(36, dpi), grid.Font.Height + gap * 2);
+                for (int i = 0; i < grid.RowCount - 1; i++)
+                {
+                    int size = row;
+                    if (!can && i == 1 && SelectedSettingKind != SettingKind.ChangeId) size = 0;
+                    else if (!can && i == 4) size = grid.Font.Height + gap;
+                    else if (i == grid.GetRow(hint)) size = height(hint, width);
+                    else if (can && i == 0) size = Math.Max(row, height(canFrameFormat, width - column));
+                    else if (can && grid.RowStyles[i].Height == 0) continue;
+                    else if (can && i == 8) size += gap;
+                    if (grid.RowStyles[i].Height != size) grid.RowStyles[i].Height = size;
+                }
+            }
+            finally { grid.ResumeLayout(); }
+        }
+
+        void FitCardTitle(Control panel)
+        {
+            var card = panel as CardPanel;
+            if (card == null || string.IsNullOrEmpty(card.Title)) return;
+            int side = DisplayLayout.Pixels(12, LayoutDpi);
+            int top = Math.Max(DisplayLayout.Pixels(38, LayoutDpi), card.TitleFont.Height + DisplayLayout.Pixels(16, LayoutDpi));
+            card.Padding = new Padding(side, top, side, DisplayLayout.Pixels(9, LayoutDpi));
+        }
+
         void ResizeLeftPanels()
         {
             if (resizingLeftPanels || workspace.Panel1Collapsed || feedbackCard == null ||
@@ -460,14 +519,18 @@ namespace MotorHost
             int width = workspace.Panel1.ClientSize.Width + (workspace.Panel1.VerticalScroll.Visible ? scrollbar : 0);
             int height = workspace.Panel1.ClientSize.Height;
             string key = width + "|" + height + "|" + tabs.SelectedIndex + "|" + previewExpanded + "|" +
-                LayoutDpi + "|" + inputHint.Text + "|" + preview.Text + "|" + preview.Font.Size + "|" + modes.SelectedIndex + "|" + waveChoice.SelectedIndex;
+                LayoutDpi + "|" + inputHint.Text + "|" + preview.Text + "|" + preview.Font.Size + "|" + modes.SelectedIndex + "|" + waveChoice.SelectedIndex +
+                "|" + settingHint.Text + "|" + canSettingsHint.Text + "|" + canFrameFormat.Text + "|" + connectionType.SelectedIndex + "|" + settings.SelectedIndex;
             if (key == leftLayoutKey || width < 120 || height < 1) return;
             resizingLeftPanels = true;
             try {
+                FitCardTitle(card);
+                FitCardTitle(feedbackCard);
                 float scale = LayoutDpi / 96f;
                 Func<int, Size> measure = delegate(int available) {
                     int contentWidth = Math.Max(100, available - (tabs.Width - tabs.DisplayRectangle.Width) - card.Padding.Horizontal - grid.Margin.Horizontal);
                     if (grid == meterGrid) FitMeterStatus(contentWidth);
+                    FitSettingsGrid(grid, contentWidth);
                     float rows = 0;
                     if (grid == motionGrid) {
                         for (int row = 0; row < motionGrid.RowCount - 1; row++) rows += MotionRowHeight(row);
@@ -543,13 +606,14 @@ namespace MotorHost
         void BuildConnection(TableLayoutPanel root)
         {
             var hub = new TableLayoutPanel { Name = "ConnectionHub", Dock = DockStyle.Fill,
-                ColumnCount = 4, RowCount = 3, BackColor = UiTheme.Surface,
+                ColumnCount = 5, RowCount = 3, BackColor = UiTheme.Surface,
                 Margin = new Padding(0, 0, 0, 6), Padding = new Padding(6, 3, 6, 3) };
             connectionHub = hub;
             connectionRoot = root;
-            hub.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 148));
+            hub.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 98));
             hub.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 82));
             hub.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            hub.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 86));
             hub.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
             hub.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
             hub.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
@@ -579,27 +643,35 @@ namespace MotorHost
             strip.RowsMeasured += delegate(int height) { canConnectionHeight = height; MeasureConnectionRows(); };
             hub.Controls.Add(strip, 2, 0);
             canProtocols.DropDownStyle = ComboBoxStyle.DropDownList;
-            foreach (MotorProfile profile in MotorProfile.All) canProtocols.Items.Add(profile);
+            canProtocols.Items.AddRange(new object[] { "CANFD", "CAN2.0" });
             canProtocols.SelectedIndex = 0;
             var motorChoice = Choice(canProtocols); motorChoice.Name = "ProtocolChoice";
             motorChoice.Margin = new Padding(2, 2, 8, 2); hub.Controls.Add(motorChoice, 0, 0); hub.SetRowSpan(motorChoice, 2);
             connectionProfile = motorChoice;
             help.SetToolTip(canProtocols, "选择通信协议；断开 CAN 后可以切换。");
             connectionType.DropDownStyle = ports.DropDownStyle = ComboBoxStyle.DropDownList;
-            connectionType.Items.AddRange(new object[] { "实际适配器", "模拟演示" }); connectionType.SelectedIndex = 0;
-            help.SetToolTip(connectionType, "模拟演示不会打开串口或连接硬件。");
+            connectionType.Items.AddRange(new object[] { "CANFD分析仪", "实际适配器", "模拟演示" }); connectionType.SelectedIndex = CanFdAdapter;
+            help.SetToolTip(connectionType, "实际适配器使用 CANable 串口。CANFD分析仪使用 USB 驱动。模拟演示不连接硬件。");
             connectionType.Width = 160;
             var adapterChoice = ConnectionStrip.FlowChoice(connectionType);
+            ButtonStyle(connect, "连接", UiTheme.Accent); UiButton.ToolbarSize(connect); connect.Click += delegate { ConnectClick(); };
+            strip.Controls.Add(connect);
             strip.Controls.Add(adapterChoice);
             var serial = new FlowLayoutPanel { Size = new Size(206, 34), WrapContents = false, Margin = Padding.Empty };
             ports.Width = 112;
             var portChoice = ConnectionStrip.FlowChoice(ports);
-            serial.Controls.Add(portChoice); strip.Controls.Add(serial);
-            refresh.Text = "查找"; UiButton.ToolbarSize(refresh);
+            serial.Controls.Add(portChoice);
+            usbChoice.Items.AddRange(new object[] { "CAN1", "CAN2" });
+            usbChoice.SelectedIndex = 0;
+            help.SetToolTip(usbChoice, "按接线选择 CAN1 或 CAN2，也可点击「检测」查找电机通道。");
+            var usbField = ConnectionStrip.FlowChoice(usbChoice);
+            portChoice.Visible = false; serial.Controls.Add(usbField); strip.Controls.Add(serial);
+            refresh.Text = "检测"; UiButton.ToolbarSize(refresh);
             refresh.Click += delegate {
+                if (connectionType.SelectedIndex == CanFdAdapter) { DetectCan(); return; }
                 RefreshPorts();
-                SerialDiscovery.Show(this, ports, CanConnectionSettings.SerialRates[canSerial.SelectedIndex],
-                    ProbeKind.Can, p => usart.UsesSerialPort(p) || MeterUsesPort(p));
+                if (connectionType.SelectedIndex == SerialAdapter && SerialDiscovery.Show(this, ports, CanConnectionSettings.SerialRates[canSerial.SelectedIndex],
+                    ProbeKind.Can, p => usart.UsesSerialPort(p) || MeterUsesPort(p))) DetectCan();
             }; serial.Controls.Add(refresh);
             jointId.Minimum = 1; jointId.Maximum = 255; jointId.Value = 1;
             var detail = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -617,7 +689,6 @@ namespace MotorHost
             };
             idField.Layout += delegate { alignId(); };
             help.SetToolTip(jointId, "目标关节 ID（十进制，1～255）"); detail.Controls.Add(idField);
-            ButtonStyle(connect, "连接", UiTheme.Accent); UiButton.ToolbarSize(connect); connect.Click += delegate { ConnectClick(); };
             query.Text = "查询 ID"; UiButton.ToolbarSize(query); query.Click += delegate { tabs.SelectedIndex = 1; settings.SelectedIndex = 0; ExecuteSettingClick(); }; detail.Controls.Add(query);
             controlPanelButton.Text = "收起面板"; UiButton.ToolbarSize(controlPanelButton);
             controlPanelButton.Click += delegate {
@@ -625,13 +696,13 @@ namespace MotorHost
                 if (show && canCurvesExpanded && monitorTabs.SelectedIndex == 0) curves.SetExpanded(false);
                 SetControlPanelVisible(show);
             };
-            detail.Controls.Add(controlPanelButton);
-            strip.Controls.Add(connect);
+            controlPanelButton.Dock = DockStyle.Fill; controlPanelButton.Margin = new Padding(2);
+            hub.Controls.Add(controlPanelButton, 3, 0); hub.SetRowSpan(controlPanelButton, 2);
             Action fitDetail = delegate
             {
                 int available = strip.ClientSize.Width;
                 if (available < 1) return;
-                int preferred = idField.Width + query.Width + query.Margin.Horizontal + controlPanelButton.Width + controlPanelButton.Margin.Horizontal;
+                int preferred = idField.Width + query.Width + query.Margin.Horizontal;
                 bool wrap = preferred > available;
                 if (detail.WrapContents != wrap) detail.WrapContents = wrap;
                 Size maximum = wrap ? new Size(available, 0) : Size.Empty;
@@ -645,7 +716,8 @@ namespace MotorHost
                 {
                     ConnectionStrip.SizeField(adapterChoice, 160, dpi);
                     ConnectionStrip.SizeField(portChoice, 112, dpi);
-                    foreach (Button button in new[] { refresh, query, controlPanelButton, connect })
+                    ConnectionStrip.SizeField(usbField, 112, dpi);
+                    foreach (Button button in new[] { refresh, query, connect })
                         UiButton.ResizeToolbar(button, dpi);
                     serial.Size = new Size(portChoice.Width + portChoice.Margin.Horizontal + refresh.Width + refresh.Margin.Horizontal,
                         DisplayLayout.Pixels(34, dpi));
@@ -655,9 +727,9 @@ namespace MotorHost
             };
             ButtonStyle(globalStop, "停止并禁能\r\nEsc", UiTheme.Danger);
             globalStop.Click += delegate { RequestStop(); };
-            hub.Controls.Add(globalStop, 3, 0); hub.SetRowSpan(globalStop, 2);
+            hub.Controls.Add(globalStop, 4, 0); hub.SetRowSpan(globalStop, 2);
             usart.ConnectionBar.Layout += delegate {
-                int width = Math.Max(usart.CommonOptionsWidth - DisplayLayout.Pixels(172, LayoutDpi), usart.BaudInputBounds.Right);
+                int width = usart.CanIdInputBounds.Right + portChoice.Margin.Right;
                 if (width > 0)
                 {
                     Size preferred = new Size(width, DisplayLayout.Pixels(34, LayoutDpi));
@@ -666,7 +738,15 @@ namespace MotorHost
                 fitDetail();
                 alignId();
             };
-            connectionType.SelectedIndexChanged += delegate { ports.Enabled = connectionType.SelectedIndex == 0 && state == SessionState.Disconnected; };
+            connectionType.SelectedIndexChanged += delegate {
+                bool usb = connectionType.SelectedIndex == CanFdAdapter;
+                portChoice.Visible = !usb; usbField.Visible = usb;
+                refresh.Text = usb ? "检测" : "查找";
+                refresh.Enabled = connectionType.SelectedIndex != DemoAdapter && state == SessionState.Disconnected && !detectingCan;
+                ports.Enabled = connectionType.SelectedIndex == SerialAdapter && state == SessionState.Disconnected;
+                if (canSettingsGrid != null) UpdateCanSettingsControls(state == SessionState.Disconnected);
+                if (tabs.SelectedIndex == 2) ResizeLeftPanels();
+            };
             jointId.ValueChanged += delegate { ClearFeedback(); UpdatePreview(); UpdateControls(); };
         }
         Panel ConnectionLampBadge(string caption, StatusDot dot, Color foreground, Color background)
@@ -754,19 +834,30 @@ namespace MotorHost
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 108)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             foreach (int height in new int[] { 38, 38, 76, 40, 28 }) grid.RowStyles.Add(new RowStyle(SizeType.Absolute, height)); grid.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             settings.DropDownStyle = ComboBoxStyle.DropDownList; PopulateSettingChoices();
-            grid.Controls.Add(LabelFor("查询 / 设置"), 0, 0); grid.Controls.Add(Choice(settings), 1, 0);
+            grid.Controls.Add(LabelFor("操作类型"), 0, 0); grid.Controls.Add(Choice(settings), 1, 0);
             newId.Minimum = 1; newId.Maximum = 255; newId.Value = 2;
-            grid.Controls.Add(LabelFor("新 ID (十进制)"), 0, 1); grid.Controls.Add(new IdInputPanel(newId), 1, 1);
+            grid.Controls.Add(LabelFor("新 ID"), 0, 1); grid.Controls.Add(new IdInputPanel(newId), 1, 1);
             settingHint.Dock = DockStyle.Fill; settingHint.ForeColor = UiTheme.Muted; settingHint.Padding = new Padding(0, 6, 0, 0); grid.Controls.Add(settingHint, 0, 2); grid.SetColumnSpan(settingHint, 2);
-            ButtonStyle(executeSetting, "发送查询 / 设置", UiTheme.Accent); executeSetting.Click += delegate { ExecuteSettingClick(); }; grid.Controls.Add(executeSetting, 0, 3); grid.SetColumnSpan(executeSetting, 2);
-            var label = LabelFor("最近一次结果"); label.ForeColor = UiTheme.Muted; grid.Controls.Add(label, 0, 4);
-            ButtonStyle(firmwareUpgradeButton, "固件升级…", UiTheme.Surface);
+            var actions = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+            actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            ButtonStyle(executeSetting, "发送查询", UiTheme.Accent);
+            executeSetting.Click += delegate { ExecuteSettingClick(); };
+            ButtonStyle(firmwareUpgradeButton, "固件升级", UiTheme.Surface);
             firmwareUpgradeButton.ForeColor = UiTheme.Ink;
             firmwareUpgradeButton.Click += delegate { FirmwareUpgradeClick(); };
-            grid.Controls.Add(firmwareUpgradeButton, 1, 4);
+            actions.Controls.Add(executeSetting, 0, 0);
+            actions.Controls.Add(firmwareUpgradeButton, 1, 0);
+            grid.Controls.Add(actions, 0, 3); grid.SetColumnSpan(actions, 2);
+            var label = LabelFor("操作结果"); label.ForeColor = UiTheme.Ink;
+            grid.Controls.Add(label, 0, 4); grid.SetColumnSpan(label, 2);
             settingResult.Multiline = true; settingResult.ReadOnly = true; settingResult.Dock = DockStyle.Fill; settingResult.ScrollBars = ScrollBars.Vertical;
             settingResult.BackColor = UiTheme.SurfaceHover; settingResult.BorderStyle = BorderStyle.None; settingResult.ForeColor = UiTheme.InkSecondary;
-            settingResult.Text = "连接设备后选择查询或设置。"; grid.Controls.Add(settingResult, 0, 5); grid.SetColumnSpan(settingResult, 2); card.Controls.Add(grid);
+            settingResult.Text = "连接后可查询关节信息。";
+            var resultBox = new Panel { Dock = DockStyle.Fill, BackColor = UiTheme.SurfaceHover, Margin = new Padding(2) };
+            resultBox.Controls.Add(settingResult);
+            grid.Controls.Add(resultBox, 0, 5); grid.SetColumnSpan(resultBox, 2); card.Controls.Add(grid);
             settings.SelectedIndexChanged += delegate { UpdatePreview(); UpdateControls(); }; newId.ValueChanged += delegate { UpdatePreview(); UpdateControls(); };
         }
         void BuildPreview()
