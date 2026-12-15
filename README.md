@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/icon.png" width="148" alt="扭矩酱应用图标"></p>
 
-# 扭矩酱 · MotorHost
+# MotorHost
 
 通过 CAN 控制电机，在同一张图里对比串口变量、CAN 反馈和扭矩仪读数。支持 Windows 10 / 11 x64。
 
