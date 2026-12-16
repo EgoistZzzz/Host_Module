@@ -120,7 +120,9 @@ namespace MotorHost.Usart
         int selectedBaud = WireProtocol.DefaultBaudRate;
         Thread thread;
         volatile bool stop;
-        bool running, replaying;
+        volatile bool running, replaying;
+        internal bool LiveCapture { get { return running && !replaying; } }
+        internal Action<SignalSample[], MotorHost.ScopeTimeAnchor> JointSamples;
         string state = "未连接", source = "", error;
         IUsartRecorder recorder;
         string lastRecordPath, lastRecordError;
@@ -196,6 +198,7 @@ namespace MotorHost.Usart
             if (csv != null) csv.Add(values);
             if (!displayTime.Anchored && values.Length > 0)
                 displayTime = new MotorHost.ScopeTimeAnchor(replaying, MotorHost.HostTime.Now, values[values.Length - 1].Seconds);
+            if (JointSamples != null) JointSamples(values, displayTime);
         }
         void Run(string port, int baud, bool demo, string replay, DslogicSettings logic, bool fastReplay)
         {

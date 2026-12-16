@@ -29,6 +29,7 @@ namespace MotorHost
 
     public sealed class HostWorker : IDisposable
     {
+        internal Action<double,Feedback> JointFeedback;
         readonly ConcurrentQueue<Action<double>> commands = new ConcurrentQueue<Action<double>>();
         public readonly ConcurrentQueue<HostEvent> Events = new ConcurrentQueue<HostEvent>();
         readonly AutoResetEvent wake = new AutoResetEvent(false);
@@ -56,7 +57,8 @@ namespace MotorHost
             session.StateChanged += delegate(SessionState state, string text)
             { Events.Enqueue(new HostEvent { Kind = "state", State = state, Text = text, HostSeconds = HostTime.Now }); };
             session.FeedbackReceived += delegate(Feedback value)
-            { Events.Enqueue(new HostEvent { Kind = "feedback", Feedback = value, ReceivedSeconds = clock.Elapsed.TotalSeconds, HostSeconds = HostTime.Now }); };
+            { double t=HostTime.Now; Events.Enqueue(new HostEvent { Kind = "feedback", Feedback = value, ReceivedSeconds = clock.Elapsed.TotalSeconds, HostSeconds = t });
+              if(JointFeedback!=null) JointFeedback(t,value); };
             session.TemperatureReceived += delegate(TemperatureReading value)
             { Events.Enqueue(new HostEvent { Kind = "temperature", Temperature = value, Timestamp = DateTime.Now }); };
             session.IdReceived += delegate(int id)

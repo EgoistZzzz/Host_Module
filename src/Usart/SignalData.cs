@@ -300,11 +300,11 @@ namespace MotorHost.Usart
             if (includeGap) writer.Write(",break_before");
             writer.WriteLine();
         }
-        public static void Write(TextWriter writer, SignalSample sample, int channels = 3, bool timer = false, bool includeGap = false)
+        public static void Write(TextWriter writer, SignalSample sample, int channels = 3, bool timer = false, bool includeGap = false, string source = "JustFloat")
         {
             var culture = CultureInfo.InvariantCulture;
             writer.Write(sample.Segment.ToString(culture) + "," + sample.Index.ToString(culture) + "," + (sample.Seconds - sample.TimeCorrection).ToString("F8", culture) + "," +
-                (sample.SegmentSeconds - sample.TimeCorrection).ToString("F8", culture) + ",JustFloat,," +
+                (sample.SegmentSeconds - sample.TimeCorrection).ToString("F8", culture) + "," + source + ",," +
                 sample.Channels.ToString(culture) + ",1," + (sample.Finite ? "1" : "0"));
             for (int c = 0; c < channels; c++) { writer.Write(','); if (c < sample.Channels) writer.Write(sample.Value(c).ToString("R", culture)); }
             if (timer) writer.Write("," + sample.Seconds.ToString("F9", culture) + "," + sample.SegmentSeconds.ToString("F9", culture) + "," + sample.TimeCorrection.ToString("F9", culture) + "," + sample.TimerStatus);

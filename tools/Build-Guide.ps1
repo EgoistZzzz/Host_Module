@@ -4,6 +4,7 @@ $source = Join-Path (Split-Path -Parent $PSScriptRoot) 'docs/QUICKSTART.md'
 $body = (ConvertFrom-Markdown -LiteralPath $source).Html.Replace('src="images/', 'src="docs/images/').Replace('href="TIMER_CNT-TimeAxis.md"', 'href="docs/TIMER_CNT-TimeAxis.md"')
 $body = $body.Replace('href="SDK.md"', 'href="docs/SDK.md"').Replace('href="DEVELOPMENT.md"', 'href="docs/DEVELOPMENT.md"')
 $body = $body -replace '<h3 id="[^"]+">([^<]+)</h3>', { '<h3 id="' + ($_.Groups[1].Value.ToLowerInvariant() -replace ' ', '-') + '">' + $_.Groups[1].Value + '</h3>' }
+$body = $body -replace '<h4 id="[^"]+">联合录波</h4>', '<h4 id="联合录波">联合录波</h4>'
 $html = @"
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

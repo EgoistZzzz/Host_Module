@@ -69,6 +69,8 @@ DSLogic 由 tools/DSLogicBridge.exe 处理 USB 采集，编译依赖见[构建�
 
 ## 读取录波
 
+联合录波目录为 records/joint。运行对应文件夹中的 read_joint.m，使用 J.USART、J.CAN、J.Meter 中已选择的表，以各自的 elapsed_s 对齐。各路保留独立采样频率，时间基准为主机时间，未做硬件同步。
+
 - USART CSV 按列名读取 CH0、CH1 等列。nominal_elapsed_s 是标称时间，启用计时校正时另有 elapsed_s。遇到 break_before 标志时分段绘图。
 - 扭矩仪单独写 CSV，CH0 为扭矩，CH1 为转速，CH2 为功率。模式 2 只有 CH0。CAN 反馈另行导出。
 - MAT 文件用 time_s 和 data。在 MATLAB 中执行 `plot(time_s,data(1,:))` 查看 CH0。重建的 BIN 没有原始时间列，需要保留时间时同时保存 CSV。

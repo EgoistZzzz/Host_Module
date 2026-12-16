@@ -19,6 +19,7 @@ namespace MotorHost.Usart
         readonly FlowLayoutPanel actionBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = Padding.Empty };
         readonly Button pause = new MotorHost.UiButton(), clearLayout = new MotorHost.UiButton();
+        internal void AddJointButton(Button button) { AddButton(actionBar,button); actionBar.Controls.SetChildIndex(button,actionBar.Controls.GetChildIndex(stageCache)+2); }
         readonly Button stageCache = new MotorHost.UiButton { Name = "UsartStageCache", Text = "暂存缓存", Visible = false };
         readonly Label summary = new Label();
         readonly Label receivedTotal = TimingLabel("UsartTotalTime");

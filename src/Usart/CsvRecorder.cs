@@ -15,6 +15,7 @@ namespace MotorHost.Usart
         readonly Thread thread;
         readonly string context;
         readonly bool timer;
+        readonly string jointSource;
         readonly int columns;
         readonly DateTime started = DateTime.Now;
         SignalSample[] pending = new SignalSample[BatchSize];
@@ -27,13 +28,13 @@ namespace MotorHost.Usart
         public long Written { get { return Interlocked.Read(ref written); } }
         public long Dropped { get { return Interlocked.Read(ref dropped); } }
 
-        internal CsvRecorder(string path, string description, bool useTimer, int channels = WireProtocol.MaxChannels)
+        internal CsvRecorder(string path, string description, bool useTimer, int channels = WireProtocol.MaxChannels, string jointName = null)
         {
             if (channels < 1 || channels > WireProtocol.MaxChannels) throw new ArgumentOutOfRangeException("channels");
             columns = channels;
             PathName = path;
             context = description;
-            timer = useTimer;
+            timer = useTimer; jointSource = jointName;
             stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 65536);
             try { File.WriteAllText(path + ".meta.txt", "recording_in_progress=true\r\n" + context, Encoding.UTF8); }
             catch { stream.Dispose(); throw; }
@@ -75,14 +76,14 @@ namespace MotorHost.Usart
                                 SignalSample sample = batch[i];
                                 if (rows == 0)
                                 {
-                                    origin = sample.Seconds - sample.TimeCorrection;
+                                    origin = jointSource != null ? 0 : sample.Seconds - sample.TimeCorrection;
                                     firstIndex = sample.Index;
                                 }
                                 sample.BreakBefore |= rows == 0 || unchecked(previous + 1) != sample.Index;
                                 previous = sample.Index;
                                 sample.Seconds -= origin;
                                 sample.Index = unchecked(sample.Index - firstIndex);
-                                CsvData.Write(writer, sample, columns, timer, true);
+                                CsvData.Write(writer, sample, columns, timer, true, jointSource ?? "JustFloat");
                                 rows++;
                             }
                             Interlocked.Exchange(ref written, stream.Position);

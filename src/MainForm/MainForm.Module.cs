@@ -18,10 +18,11 @@ namespace MotorHost
             if (closing) return;
             closing = true; Enabled = false; timer.Stop();
             // Request CAN stop immediately; wait for USART capture and recording to finish too.
+            EndJoint();
             Task receiveShutdown = usart.ShutdownAsync();
             Task canShutdown = Task.Run(delegate { worker.Dispose(); });
             SaveSessionSettings();
-            try { await Task.WhenAll(receiveShutdown, canShutdown, StopMeterAsync(), canDetection ?? Task.FromResult("")); }
+            try { await Task.WhenAll(jointSaving ?? Task.FromResult(""), receiveShutdown, canShutdown, StopMeterAsync(), canDetection ?? Task.FromResult("")); }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "关闭接收与记录"); }
             finally { help.Dispose(); moduleCloseReady = true; Close(); }
         }
