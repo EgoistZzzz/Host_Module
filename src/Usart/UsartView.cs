@@ -260,11 +260,11 @@ namespace MotorHost.Usart
             try
             {
                 if (Receiver.Stats().Recording)
-                { busy = true; TickUi(); await RunReceiverOperation(delegate { Receiver.StopRecording(); }); Log("录波已结束：" + Receiver.Stats().RecordingPath); }
+                { busy = true; TickUi(); await RunReceiverOperation(delegate { Receiver.StopRecording(); }); var result = Receiver.Stats(); ReloadStagedCaptures(result.RecordingPath); Log(result.RecordingError ?? "录波已结束，已按来源暂存。"); }
                 else
                 {
                     string path = StagedUsartCapture.NewPath(StagingDirectory, true);
-                    Receiver.StartRecording(path); Log("开始录波，结束后加入暂存：" + Path.GetFileName(path));
+                    Receiver.StartRecording(path, SelectedSources()); Log("开始录波，结束后按来源加入暂存。");
                 }
             }
             catch (Exception ex) { ShowError(ex); }
@@ -306,7 +306,7 @@ namespace MotorHost.Usart
                 previousSourceSelection = source.SelectedIndex;
             }
             source.Enabled = baud.Enabled = sampleRate.Enabled = cacheSeconds.Enabled = !locked;
-            connect.Enabled = !busy && !closing;
+            connect.Enabled = !busy && !closing && (s.Running || !s.Recording);
             connect.Text = busy ? "处理中…" : s.Running ? "断开连接" : "连接";
             bool logic = SourceKind == InputSource.LogicUsb;
             serialOptions.Visible = !logic;
@@ -321,7 +321,8 @@ namespace MotorHost.Usart
                 ? "DSLogic D0..D15 接板端 TX，共地。\n采集时关闭占用设备的 DSView。\n门限 " + DslogicSettings.ThresholdText + "，UART 8N1。\n\n"
                 : "板端 TX 接串口 RX，共地。\nUART 8N1，无校验、无流控。\n连接前关闭占用 COM 的软件。\n\n") +
                 "按 JustFloat 帧长识别通道数。\n通道顺序对应固件数组下标。\n采样率决定时间轴和缓存时长。\n录波开关在通道曲线工具栏。";
-            record.Enabled = s.Running && !busy; record.Text = s.Recording ? "结束录波" : "开始录波";
+            foreach (var box in captureSources) box.Enabled = !s.Recording && !busy;
+            record.Enabled = !busy; record.Text = s.Recording ? "结束录波" : "开始录波";
             bool opening = s.State == "正在连接…" || s.State == "DSLogic USB 连接中";
             ConnectionDot.DotColor = s.Error != null ? MotorHost.UiTheme.Danger : !s.Running ? MotorHost.UiTheme.Muted
                 : opening || busy ? MotorHost.UiTheme.Warning : MotorHost.UiTheme.Success;

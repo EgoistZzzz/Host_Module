@@ -1,8 +1,9 @@
 # Host_Module 项目记忆
 
+- 2026-12-16 扭矩酱 v1.0.0 同版本更新。「接收与记录」顶部四项共用于暂存缓存和开始录波，默认全选，按来源分 CSV。移除独立联合录波按钮和重复采集路径。旧 records/joint 数据保留。145 项 CAN、82 项 USART 和 capture-20261216-v1 模块界面模拟通过，未实机验证。
+
 ## 当前状态
 
-- v1.0.0 同版本更新联合录波，见 MainForm.Joint.cs。USART、CAN 运动反馈、仪表按共用 elapsed_s 分 CSV 保存至 records/joint，附 MATLAB 读取脚本。保留独立录波。
 
 - v1.0.0（2026-12-15）手册统一在 docs/QUICKSTART.md，开发和接口分别见 docs/DEVELOPMENT.md、docs/SDK.md。v1.0.0 同版本更新便携包，随附原厂 x64 ControlCANFD.dll，驱动另装。按要求本次只构建和打包，不跑测试。
 

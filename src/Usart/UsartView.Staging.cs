@@ -204,12 +204,13 @@ namespace MotorHost.Usart
             savingSnapshot = true;
             try
             {
+                var selected = SelectedSources();
+                if (!Array.Exists(selected, x => x)) { MessageBox.Show(FindForm(), "请在接收与记录中选择至少一个来源。"); return; }
+                var data = Curves.CaptureHost(selected);
                 Task<string> save = Task.Run(delegate {
-                    SignalSample[] data = Receiver.CacheSnapshot();
-                    if (data.Length == 0) return null;
-                    string file = StagedUsartCapture.NewPath(StagingDirectory, false);
-                    StagedUsartCapture.SaveSnapshot(file, data);
-                    return file;
+                    double offset = 0;
+                    if (selected[0]) Receiver.CaptureSerial(data, out offset);
+                    return CaptureGroup.Save(StagedUsartCapture.NewPath(StagingDirectory, false), data, offset);
                 });
                 snapshotOperation = save;
                 string path = await save;
@@ -249,7 +250,7 @@ namespace MotorHost.Usart
             const string formats = "MATLAB 数据|*.mat|JustFloat 二进制|*.bin";
             using (var dialog = new SaveFileDialog {
                 FileName = Path.GetFileNameWithoutExtension(input),
-                Filter = convertOnly ? formats : "USART CSV|*.csv|" + formats,
+                Filter = convertOnly ? formats : "采样 CSV|*.csv|" + formats,
                 OverwritePrompt = false
             })
             {
@@ -300,7 +301,13 @@ namespace MotorHost.Usart
                 plot.Chart.FollowTime = false;
                 plot.Chart.FitValues = true;
                 scope.RefreshData(true);
-                note.Text = stats.Cached.ToString("N0") + " 帧 · 可拖入其他通道" +
+                string legend = "";
+                for (int i = 1; i < CaptureGroup.Names.Length; i++)
+                    if (item.FilePath.EndsWith("_" + CaptureGroup.Names[i] + ".csv")) {
+                        var names = CaptureGroup.Columns[i];
+                        for (int j = 0; j < names.Length; j++) legend += "CH" + j + " " + names[j] + "   ";
+                    }
+                note.Text = legend + stats.Cached.ToString("N0") + " 组 · 可拖入其他通道" +
                     (stats.Evicted > 0 ? " · 当前显示录波末尾，完整文件可另存" : "");
             };
             form.FormClosed += delegate {

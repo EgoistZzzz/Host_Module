@@ -19,7 +19,6 @@ namespace MotorHost.Usart
         readonly FlowLayoutPanel actionBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = Padding.Empty };
         readonly Button pause = new MotorHost.UiButton(), clearLayout = new MotorHost.UiButton();
-        internal void AddJointButton(Button button) { AddButton(actionBar,button); actionBar.Controls.SetChildIndex(button,actionBar.Controls.GetChildIndex(stageCache)+2); }
         readonly Button stageCache = new MotorHost.UiButton { Name = "UsartStageCache", Text = "暂存缓存", Visible = false };
         readonly Label summary = new Label();
         readonly Label receivedTotal = TimingLabel("UsartTotalTime");
@@ -63,14 +62,27 @@ namespace MotorHost.Usart
         public bool Paused { get { return frozen != null; } }
         internal void EnableSnapshotAction(EventHandler handler)
         { stageCache.Click += handler; stageCache.Visible = true; }
+        internal SignalSample[][] CaptureHost(bool[] selected)
+        {
+            var result = new SignalSample[hostHistory.Length][];
+            for (int i = 1; i < result.Length; i++)
+                if (selected[i] && hostHistory[i] != null) result[i] = hostHistory[i].Snapshot(0);
+            return result;
+        }
+        void AttachSource(ScopeSource key, MotorHost.HostSignalHistory history)
+        {
+            int i = (int)key;
+            hostHistory[i] = history;
+            history.SampleAdded += sample => receiver.RecordHost(i, sample);
+        }
         internal void AttachReferences(MotorHost.ReferenceHistory source)
         {
-            hostHistory[(int)ScopeSource.CanReference] = source; Browser.EnableReferences(); RefreshNow();
+            AttachSource(ScopeSource.CanReference, source); Browser.EnableReferences(); RefreshNow();
         }
         internal void AttachFeedback(MotorHost.CanFeedbackHistory source)
-        { hostHistory[(int)ScopeSource.CanFeedback] = source; Browser.EnableFeedback(); RefreshNow(); }
+        { AttachSource(ScopeSource.CanFeedback, source); Browser.EnableFeedback(); RefreshNow(); }
         internal void AttachMeter(MotorHost.TorqueMeterHistory source)
-        { hostHistory[(int)ScopeSource.Meter] = source; }
+        { AttachSource(ScopeSource.Meter, source); }
         internal void ShowMeterCurves(bool torqueOnly = false)
         {
             Browser.EnableMeter(torqueOnly);

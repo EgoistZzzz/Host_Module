@@ -282,9 +282,17 @@ namespace MotorHost
             await WaitFor(delegate { return usart.Receiver.Stats().Cached > 50; }, "暂存测试未收到模拟数据");
             var list = ScopeControl<ListBox>(usart, "StagedUsartCaptures");
             int original = list.Items.Count;
+            for (int i = 0; i < 4; i++)
+                ModuleCheck(ScopeControl<CheckBox>(usart, "CaptureSource" + i).Checked, "应默认选中全部来源");
+            meterHistory.Add(new TorqueReading(HostTime.Now, 1.25, 300, .04));
             ScopeControl<Button>(usart.Curves, "UsartStageCache").PerformClick();
             await WaitFor(delegate { return list.Items.Count > original && list.Visible; }, "缓存未加入暂存列表");
             string fileName = list.SelectedItem.ToString();
+            int snapshotCount = list.Items.Count;
+            string staged = Path.Combine(usart.ResultDirectory, "staged");
+            string meterCsv = Path.Combine(staged, fileName.Replace("_USART.csv", "_扭矩仪.csv"));
+            ModuleCheck(fileName.EndsWith("_USART.csv") && File.Exists(meterCsv) &&
+                File.ReadAllText(meterCsv).Contains("1.25,300,0.04"), "未同步暂存仪表三通道");
             ModuleCheck(fileName.EndsWith(".csv"), "缓存快照未以 CSV 暂存");
 
             var pages = ScopeControl<TabControl>(usart, "UsartContentTabs");
@@ -335,7 +343,7 @@ namespace MotorHost
             SaveScreenshot(Path.Combine(output, "usart-acquisition-timing.png"));
 
             button.PerformClick();
-            await WaitFor(delegate { return list.Items.Count == original + 2 && !usart.Receiver.Stats().Recording &&
+            await WaitFor(delegate { return list.Items.Count == snapshotCount + 1 && !usart.Receiver.Stats().Recording &&
                 recordingTime.Text.StartsWith("录波时长 "); }, "已完成录波未加入暂存或录波时长未冻结");
             string stoppedTiming = recordingTime.Text;
             await Task.Delay(350);
@@ -353,10 +361,23 @@ namespace MotorHost
             SaveScreenshot(Path.Combine(output, "staged-captures.png"));
             long beforeDelete = usart.Receiver.Stats().Samples;
             await usart.DeleteStagedCapture(csv);
-            ModuleCheck(list.Items.Count == original + 1 && !File.Exists(csv) && !File.Exists(csv + ".meta.txt") &&
+            ModuleCheck(list.Items.Count == snapshotCount && !File.Exists(csv) && !File.Exists(csv + ".meta.txt") &&
                 File.Exists(Path.Combine(usart.ResultDirectory, "staged", fileName)), "删除暂存未更新列表或影响其他文件");
             await WaitFor(delegate { return usart.Receiver.Stats().Samples > beforeDelete; }, "删除暂存后采集中断");
             await Task.Run(delegate { usart.Receiver.Stop(); });
+            var meterOnly = ScopeControl<CheckBox>(usart, "CaptureSource3");
+            for (int i = 0; i < 3; i++) ScopeControl<CheckBox>(usart, "CaptureSource" + i).Checked = false;
+            usart.ShowCurveTab();
+            button.PerformClick();
+            await WaitFor(delegate { return usart.Receiver.Stats().Recording && !meterOnly.Enabled; }, "仪表独立录波未启动");
+            meterHistory.Add(new TorqueReading(HostTime.Now, 2.5, 123, .03));
+            button.PerformClick();
+            await WaitFor(delegate { return list.Items.Count == snapshotCount + 1 && meterOnly.Enabled; }, "仪表独立录波未收尾");
+            string meterFile = Path.Combine(staged, list.SelectedItem.ToString());
+            ModuleCheck(meterFile.EndsWith("_扭矩仪.csv") && File.ReadAllText(meterFile).Contains("2.5,123,0.03"), "仪表录波数据不符");
+            await usart.DeleteStagedCapture(meterFile);
+            meterHistory.Clear();
+            for (int i = 0; i < 3; i++) ScopeControl<CheckBox>(usart, "CaptureSource" + i).Checked = true;
             File.WriteAllText(Path.Combine(output, "staged-captures.txt"),
                 "PASS: snapshot toolbar to staging, drag to the scope tab, independent preview during live acquisition, recording on scope toolbar, independent total/segment/recording counters, cache limit, staged CSV, MAT/BIN conversion and deletion during acquisition.");
         }

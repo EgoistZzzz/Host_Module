@@ -57,13 +57,13 @@ namespace MotorHost.Usart
             File.Delete(path + ".meta.txt");
         }
 
-        internal static void SaveSnapshot(string path, SignalSample[] samples)
+        internal static void SaveSnapshot(string path, SignalSample[] samples, int source = 0)
         {
             string partial = path + ".partial";
             try
             {
                 using (var writer = new StreamWriter(new FileStream(partial, FileMode.CreateNew), new UTF8Encoding(true)))
-                    CsvData.WriteSnapshot(writer, samples, true);
+                    CsvData.WriteSnapshot(writer, samples, true, source);
                 File.Move(partial, path);
             }
             finally { if (File.Exists(partial)) File.Delete(partial); }
@@ -109,6 +109,8 @@ namespace MotorHost.Usart
                 if (timeColumn < 0) timeColumn = Array.IndexOf(header, "nominal_elapsed_s");
                 int firstChannel = Array.IndexOf(header, "CH0"), countColumn = Array.IndexOf(header, "channel_count");
                 int gapColumn = Array.IndexOf(header, "break_before");
+                for (int i = 1; i < CaptureGroup.Columns.Length && firstChannel < 0; i++)
+                    firstChannel = Array.IndexOf(header, CaptureGroup.Columns[i][0]);
                 if (timeColumn < 0 || firstChannel < 0 || countColumn < 0)
                     throw new InvalidDataException("USART CSV列不完整。");
                 var culture = CultureInfo.InvariantCulture;

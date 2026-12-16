@@ -19,6 +19,46 @@ public static class HostTests
     {
         try
         {
+            Test("all four sources share time and replay at native sample counts", delegate {
+                string folder = Path.Combine(Path.GetTempPath(), "MotorCapture_" + Guid.NewGuid().ToString("N"));
+                string path = StagedUsartCapture.NewPath(folder, true);
+                using (var group = new CaptureGroup(path, new[] { true,true,true,true }, "", false)) {
+                    double t = MotorHost.HostTime.Now;
+                    group.AddSerial(new[] { new SignalSample { Seconds = 10, ChannelCount = 1, RawValues = new[] { 23f } } },
+                        new MotorHost.ScopeTimeAnchor(false, t, 10));
+                    for (int i = 1; i <= 3; i++)
+                        for (int j = 0; j < i; j++)
+                            group.AddHost(i, new SignalSample { Seconds = t + i + j * .01, Index = (uint)j,
+                                RawValues = new[] { (float)i, 2f, 3f, float.NaN, 5f }, ChannelCount = CaptureGroup.Columns[i].Length });
+                    group.Finish("");
+                    Check(group.Error == null && group.Dropped == 0, "write failure");
+                }
+                double start = 0;
+                for (int i = 0; i <= 3; i++) {
+                    string file = CaptureGroup.FileFor(path, i);
+                    var rows = new List<SignalSample>(StagedUsartCapture.ReadSnapshot(file, false));
+                    Equal(rows.Count, Math.Max(i, 1));
+                    if (i == 0) start = rows[0].Seconds;
+                    Check(Math.Abs(rows[0].Seconds - start - i) < .000001, "clock offset");
+                    Equal(rows[0].Value(0), i == 0 ? 23f : (float)i);
+                    StagedUsartCapture.Delete(folder, file);
+                }
+                Directory.Delete(folder);
+            });
+            Test("CAN only without USART ignores disabled sources", delegate {
+                string folder = Path.Combine(Path.GetTempPath(), "MotorCapture_" + Guid.NewGuid().ToString("N"));
+                string path = StagedUsartCapture.NewPath(folder, true);
+                using (var receiver = new Receiver()) {
+                    receiver.StartRecording(path, new[] { false, false, true, false });
+                    var sample = new SignalSample { Seconds = MotorHost.HostTime.Now, ChannelCount = 3, RawValues = new[] { 1f, 2f, 3f } };
+                    receiver.RecordHost(2, sample);
+                    receiver.RecordHost(3, sample);
+                    receiver.StopRecording();
+                }
+                Equal(Directory.GetFiles(folder, "*.csv").Length, 1);
+                StagedUsartCapture.Delete(folder, CaptureGroup.FileFor(path, 2));
+                Directory.Delete(folder);
+            });
             Test("receiver average rate uses monotonic session duration and freezes after stop", delegate {
                 using (var r = new Receiver()) {
                     r.Start("", WireProtocol.DefaultBaudRate, WireProtocol.DefaultSampleRate, true, null); Thread.Sleep(120); r.Stop();

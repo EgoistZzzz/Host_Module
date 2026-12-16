@@ -15,7 +15,6 @@ namespace MotorHost.Usart
         readonly Thread thread;
         readonly string context;
         readonly bool timer;
-        readonly string jointSource;
         readonly int columns;
         readonly DateTime started = DateTime.Now;
         SignalSample[] pending = new SignalSample[BatchSize];
@@ -28,13 +27,16 @@ namespace MotorHost.Usart
         public long Written { get { return Interlocked.Read(ref written); } }
         public long Dropped { get { return Interlocked.Read(ref dropped); } }
 
-        internal CsvRecorder(string path, string description, bool useTimer, int channels = WireProtocol.MaxChannels, string jointName = null)
+        readonly int source;
+        internal double TimeOffset;
+        internal CsvRecorder(string path, string description, bool useTimer, int channels = WireProtocol.MaxChannels, int source = -1)
         {
             if (channels < 1 || channels > WireProtocol.MaxChannels) throw new ArgumentOutOfRangeException("channels");
-            columns = channels;
+            this.source = source;
+            columns = source > 0 ? CaptureGroup.Columns[source].Length : channels;
             PathName = path;
             context = description;
-            timer = useTimer; jointSource = jointName;
+            timer = useTimer;
             stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 65536);
             try { File.WriteAllText(path + ".meta.txt", "recording_in_progress=true\r\n" + context, Encoding.UTF8); }
             catch { stream.Dispose(); throw; }
@@ -46,6 +48,10 @@ namespace MotorHost.Usart
         internal void Add(SignalSample[] samples)
         {
             if (error != null) { Interlocked.Add(ref dropped, samples.Length); return; }
+            if (source > 0) {
+                if (!queue.TryAdd(samples)) Interlocked.Add(ref dropped, samples.Length);
+                return;
+            }
             foreach (SignalSample sample in samples)
             {
                 pending[pendingCount++] = sample;
@@ -65,7 +71,7 @@ namespace MotorHost.Usart
             {
                 using (var writer = new StreamWriter(stream, new UTF8Encoding(true), 65536))
                 {
-                    CsvData.Header(writer, columns, timer, true);
+                    CsvData.Header(writer, columns, timer, true, Math.Max(0, source));
                     foreach (SignalSample[] batch in queue.GetConsumingEnumerable())
                     {
                         int i = 0;
@@ -76,16 +82,17 @@ namespace MotorHost.Usart
                                 SignalSample sample = batch[i];
                                 if (rows == 0)
                                 {
-                                    origin = jointSource != null ? 0 : sample.Seconds - sample.TimeCorrection;
+                                    origin = sample.Seconds - sample.TimeCorrection;
                                     firstIndex = sample.Index;
                                 }
                                 sample.BreakBefore |= rows == 0 || unchecked(previous + 1) != sample.Index;
                                 previous = sample.Index;
-                                sample.Seconds -= origin;
+                                sample.Seconds += source < 0 ? -origin : TimeOffset;
                                 sample.Index = unchecked(sample.Index - firstIndex);
-                                CsvData.Write(writer, sample, columns, timer, true, jointSource ?? "JustFloat");
+                                CsvData.Write(writer, sample, columns, timer, true, source > 0 ? CaptureGroup.Names[source] : "JustFloat");
                                 rows++;
                             }
+                            if (source > 0) writer.Flush();
                             Interlocked.Exchange(ref written, stream.Position);
                         }
                         catch { Interlocked.Add(ref dropped, batch.Length - i); throw; }

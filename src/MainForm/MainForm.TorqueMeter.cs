@@ -269,7 +269,6 @@ namespace MotorHost
                         double start = 0, nextDisplay = 0;
                         int frames = 0;
                         read(value => {
-                            var capture = joint; if (capture != null) capture.Meter(value);
                             meterUpdates.Enqueue(() => AcceptMeterSample(value));
                             if (frames == 0 || value.Seconds >= nextDisplay) {
                                 string values = value.TorqueNm.ToString("F" + torqueDigits) + " N·m";

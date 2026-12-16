@@ -121,8 +121,6 @@ namespace MotorHost.Usart
         Thread thread;
         volatile bool stop;
         volatile bool running, replaying;
-        internal bool LiveCapture { get { return running && !replaying; } }
-        internal Action<SignalSample[], MotorHost.ScopeTimeAnchor> JointSamples;
         string state = "未连接", source = "", error;
         IUsartRecorder recorder;
         string lastRecordPath, lastRecordError;
@@ -198,7 +196,8 @@ namespace MotorHost.Usart
             if (csv != null) csv.Add(values);
             if (!displayTime.Anchored && values.Length > 0)
                 displayTime = new MotorHost.ScopeTimeAnchor(replaying, MotorHost.HostTime.Now, values[values.Length - 1].Seconds);
-            if (JointSamples != null) JointSamples(values, displayTime);
+            var group = recorder as CaptureGroup;
+            if (group != null) group.AddSerial(values, displayTime);
         }
         void Run(string port, int baud, bool demo, string replay, DslogicSettings logic, bool fastReplay)
         {
@@ -394,16 +393,33 @@ namespace MotorHost.Usart
         public string RawPreview() { lock (gate) return preview.Text(); }
         public double Latest { get { lock (gate) return history.Latest; } }
         internal double FirstCachedTime { get { lock (gate) return history.Count == 0 ? 0 : history.At(0).Seconds; } }
-        public void StartRecording(string path)
+        internal void RecordHost(int sourceIndex, SignalSample sample)
+        {
+            lock (gate) {
+                var group = recorder as CaptureGroup;
+                if (group != null) group.AddHost(sourceIndex, sample);
+            }
+        }
+        internal void CaptureSerial(SignalSample[][] data, out double offset)
+        {
+            lock (gate) { data[0] = history.Snapshot(); offset = displayTime.Offset; }
+        }
+        public void StartRecording(string path) { StartRecording(path, null); }
+        internal void StartRecording(string path, bool[] selected)
         {
             lock (gate)
             {
-                if (!running || recorder != null) throw new InvalidOperationException("请先连接数据源，并结束已有记录。");
+                if ((!running && selected == null) || recorder != null) throw new InvalidOperationException("请先连接数据源，并结束已有记录。");
                 string context = "source=" + source + "\r\nnominal_sample_rate=" + rate.ToString("R", CultureInfo.InvariantCulture) +
                     "\r\n" + timerSettings.Summary() + "\r\nprotocol=" + WireProtocol.Description +
                     "\r\nwire_sequence=none\r\nstatistics_scope=whole_connection\r\nstart_received_bytes=" + parser.Bytes +
                     (logicSettings == null ? "" : "\r\n" + logicSettings.BaudMetadata);
-                if (Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase))
+                if (selected != null) {
+                    selected = (bool[])selected.Clone();
+                    selected[0] &= running;
+                    recorder = new CaptureGroup(path, selected, context, timerSettings.Enabled);
+                }
+                else if (Path.GetExtension(path).Equals(".csv", StringComparison.OrdinalIgnoreCase))
                     recorder = new CsvRecorder(path, context + "\r\nrecord=decoded_usart_samples", timerSettings.Enabled);
                 else
                     recorder = new RawRecorder(path, context + "\r\nrecord=raw_received_bytes_including_noise\r\nrecord_layer=" +

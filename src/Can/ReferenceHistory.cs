@@ -38,6 +38,7 @@ namespace MotorHost
         SignalSample At(int index) { return ring[(first + index) % Capacity]; }
         internal virtual void Clear()
         { Array.Clear(ring, 0, ring.Length); first = count = 0; Origin = 0; next = 0; generation++; Revision++; }
+        internal event Action<SignalSample> SampleAdded;
         protected bool Append(double time, float[] values, bool broken)
         {
             if (double.IsNaN(time) || double.IsInfinity(time) || time < 0 || count > 0 && time < Latest) return false;
@@ -46,7 +47,9 @@ namespace MotorHost
             { ring[first] = default(SignalSample); first = (first + 1) % Capacity; count--; }
             ring[(first + count++) % Capacity] = new SignalSample { Seconds = time, Index = next++, Segment = generation,
                 ChannelCount = values.Length, RawValues = values, BreakBefore = broken };
-            Revision++; return true;
+            Revision++;
+            if (SampleAdded != null) SampleAdded(At(count - 1));
+            return true;
         }
         int LowerBound(double time)
         {

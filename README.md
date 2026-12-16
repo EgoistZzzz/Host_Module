@@ -14,7 +14,7 @@
 | 用 CANFD 分析仪或 CANable 找电机 | [接线和检测通道](docs/QUICKSTART.md#选择适配器) · [CAN 参数](docs/QUICKSTART.md#can-参数怎么填) |
 | 看电流、转速等内部变量 | [串口接线](docs/QUICKSTART.md#调试串口接线) · [DSLogic 采集](docs/QUICKSTART.md#用-dslogic-采集) |
 | 读取 DYN-200 | [接线、通信模式和小数位](docs/QUICKSTART.md#扭矩仪接线) |
-| 录波、导出数据或回看 | [联合录波与 MATLAB 示例](docs/QUICKSTART.md#联合录波) · [独立录波与回放](docs/QUICKSTART.md#保存与回放) |
+| 录波、导出数据或回看 | [多源暂存、录波与回放](docs/QUICKSTART.md#保存与回放) |
 
 > v1.0.0 更新版便携包已包含创芯 x64 `ControlCANFD.dll`。使用 CANFD 分析仪只需另装[厂家 USB 驱动](https://m.zhcxgd.com/8.html)。仅使用串口或模拟演示可跳过。
 

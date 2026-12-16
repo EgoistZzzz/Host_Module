@@ -92,7 +92,6 @@ namespace MotorHost
                     string.Equals(ports.Text.Trim(), port.Trim(), StringComparison.OrdinalIgnoreCase) ?
                     "该 COM 口正用于 CAN 适配器，请为 USART 选择独立端口。" : null;
             };
-            SetupJoint();
             FormClosing += CloseModule;
 
         }

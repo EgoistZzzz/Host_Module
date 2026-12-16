@@ -292,10 +292,10 @@ namespace MotorHost.Usart
 
     public static class CsvData
     {
-        public static void Header(TextWriter writer, int channels = 3, bool timer = false, bool includeGap = false)
+        public static void Header(TextWriter writer, int channels = 3, bool timer = false, bool includeGap = false, int source = 0)
         {
             writer.Write("segment,sample_index,nominal_elapsed_s,segment_nominal_s,frame_type,wire_version,channel_count,control_stride,numeric_finite");
-            for (int c = 0; c < channels; c++) writer.Write(",CH" + c);
+            for (int c = 0; c < channels; c++) writer.Write("," + (source == 0 ? "CH" + c : CaptureGroup.Columns[source][c]));
             if (timer) writer.Write(",elapsed_s,segment_elapsed_s,timer_correction_s,timer_status");
             if (includeGap) writer.Write(",break_before");
             writer.WriteLine();
@@ -311,11 +311,11 @@ namespace MotorHost.Usart
             if (includeGap) writer.Write(sample.BreakBefore ? ",1" : ",0");
             writer.WriteLine();
         }
-        public static void WriteSnapshot(TextWriter writer, SignalSample[] samples, bool includeGap = false)
+        public static void WriteSnapshot(TextWriter writer, SignalSample[] samples, bool includeGap = false, int source = 0)
         {
             int channels = 0; bool timer = false;
             foreach (var sample in samples) { channels = Math.Max(channels, sample.Channels); timer |= sample.TimerStatus != TimerTimeStatus.Nominal; }
-            Header(writer, channels, timer, includeGap); foreach (var sample in samples) Write(writer, sample, channels, timer, includeGap);
+            Header(writer, channels, timer, includeGap, source); foreach (var sample in samples) Write(writer, sample, channels, timer, includeGap, source == 0 ? "JustFloat" : CaptureGroup.Names[source]);
         }
         public static StreamParser ConvertBin(string input, string output, double sampleRate, TimerTimeSettings timer = null)
         {
